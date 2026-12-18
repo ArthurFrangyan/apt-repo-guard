@@ -105,6 +105,30 @@ def inspect_autoupdate_state(root_dir="/"):
     }
 
 
+def autoupdate_needs_changes(root_dir="/"):
+    # type: (str) -> bool
+    """Return True if any Ubuntu auto-update / shutdown-update blocker still needs to be applied."""
+    state = inspect_autoupdate_state(root_dir=root_dir)
+    if not state["no_autoupdate_conf_exists"]:
+        return True
+    if not state["polkit_shutdown_block_active"]:
+        return True
+    if not state["dconf_no_autoupdate_exists"]:
+        return True
+    if state["staged_offline_update"]:
+        return True
+    if state["release_upgrades_exists"] and state["release_upgrades_prompt"] != "never":
+        return True
+    units = state.get("systemd_units", {})
+    if isinstance(units, dict):
+        for unit, st in units.items():
+            if unit in MASKED_UNITS and st != "masked" and st != "not-found":
+                return True
+            if unit not in MASKED_UNITS and st in ("enabled", "enabled-runtime"):
+                return True
+    return False
+
+
 def set_autoupdate_off(root_dir="/", dry_run=False):
     # type: (str, bool) -> Tuple[List[str], List[str]]
     """Disable Ubuntu background auto-updates AND stuck shutdown/offline updates cleanly."""

@@ -142,6 +142,82 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
             with open(src_path, "r", encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), orig_sources)
             self.assertFalse(os.path.isfile(os.path.join(tmp, POLKIT_PKLA_REL)))
+            # Unsealed failed Run #1 baseline was cleanly discarded
+            self.assertFalse(os.path.isdir(os.path.join(tmp, "var", "backups", "armath-repo-guard", "baseline")))
+
+    def test_twice_and_thrice_apply_never_overwrites_or_loses_original_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _build_fake_ubuntu_root(tmp)
+            apt_dir = os.path.join(tmp, "etc", "apt")
+            src_path = os.path.join(apt_dir, "sources.list")
+            ppa_path = os.path.join(apt_dir, "sources.list.d", "old-ppa.list")
+            manual_bak = os.path.join(apt_dir, "sources.list.bak")
+            rel_path = os.path.join(tmp, "etc", "update-manager", "release-upgrades")
+
+            with open(ppa_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("deb http://dead-ppa.example.com/ubuntu bionic main\n")
+            with open(manual_bak, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("# manual pre-existing backup\n")
+
+            with open(src_path, "r", encoding="utf-8") as fh:
+                orig_sources = fh.read()
+            with open(ppa_path, "r", encoding="utf-8") as fh:
+                orig_ppa = fh.read()
+            with open(rel_path, "r", encoding="utf-8") as fh:
+                orig_release = fh.read()
+
+            def probe_with_ppa(url, suite, timeout=5.0, ipv4_only=True):
+                if "dead-ppa.example.com" in url:
+                    return ProbeResult(url, suite, "http_404", http_code=404, error="404 Not Found")
+                return _fake_ubuntu_probe(url, suite, timeout=timeout, ipv4_only=ipv4_only)
+
+            # Run #1: fixes sources.list + disables Ubuntu shutdown updates -> seals immutable `baseline`
+            r1 = execute_apply(root_dir=tmp, probe_fn=probe_with_ppa, apt_verify_fn=lambda: (0, "OK\n"))
+            self.assertTrue(r1["ok"])
+            self.assertEqual(r1["backup_id"], "baseline")
+            bm = BackupManager(root_dir=tmp)
+            self.assertTrue(bm.has_sealed_baseline())
+            self.assertEqual(len(bm.list_backups()), 1)
+            # Pre-existing manual sources.list.bak was also archived inside baseline!
+            self.assertTrue(
+                os.path.isfile(
+                    os.path.join(tmp, "var", "backups", "armath-repo-guard", "baseline", "preexisting_baks", "etc", "apt", "sources.list.bak")
+                )
+            )
+
+            # Run #2 ("twice installation" with same flags): detects already converged & skips duplicate backup!
+            r2 = execute_apply(root_dir=tmp, probe_fn=probe_with_ppa, apt_verify_fn=lambda: (0, "OK\n"))
+            self.assertTrue(r2["ok"])
+            self.assertTrue(r2["already_converged"])
+            self.assertEqual(len(bm.list_backups()), 1)
+
+            # Run #3 (with --disable-dead-ppas): modifies old-ppa.list, saves a separate step backup, leaves baseline UNTOUCHED!
+            r3 = execute_apply(
+                root_dir=tmp,
+                disable_dead_ppas=True,
+                probe_fn=probe_with_ppa,
+                apt_verify_fn=lambda: (0, "OK\n"),
+            )
+            self.assertTrue(r3["ok"])
+            self.assertFalse(r3["already_converged"])
+            self.assertNotEqual(r3["backup_id"], "baseline")
+            self.assertEqual(len(bm.list_backups()), 2)
+            with open(ppa_path, "r", encoding="utf-8") as fh:
+                self.assertIn("disabled HTTP 404 third-party repo", fh.read())
+
+            # Default `restore` (no backup_id) MUST restore TRUE ORIGINAL pre-Run-#1 state (both sources.list AND old-ppa.list!)
+            restored = bm.restore_backup()
+            self.assertEqual(restored["backup_id"], "baseline")
+            self.assertTrue(restored["archived_as"].startswith("restored-baseline-"))
+            with open(src_path, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), orig_sources)
+            with open(ppa_path, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), orig_ppa)
+            with open(rel_path, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), orig_release)
+            # Original drop-ins all removed cleanly & archived baseline still exists on disk (never deleted!)
+            self.assertFalse(os.path.isfile(os.path.join(tmp, POLKIT_PKLA_REL)))
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "var", "backups", "armath-repo-guard", restored["archived_as"])))
 
 
 if __name__ == "__main__":

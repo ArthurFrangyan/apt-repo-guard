@@ -455,12 +455,8 @@ def apply_source_plan(plan):
     return modified_files
 
 
-def write_apt_tuning_config(plan, root_dir="/"):
-    # type: (RepairPlan, str) -> str
-    """Write conservative APT timeout / IPv4 / Valid-Until drop-in config."""
-    conf_dir = os.path.join(root_dir, "etc", "apt", "apt.conf.d")
-    os.makedirs(conf_dir, exist_ok=True)
-    conf_path = os.path.join(conf_dir, "99-armath-apt-tuning")
+def build_apt_tuning_text(plan):
+    # type: (RepairPlan) -> str
     lines = [
         "// Managed by armath-repo-guard — safe APT timeouts and network defaults",
         'Acquire::http::Timeout "10";',
@@ -471,9 +467,28 @@ def write_apt_tuning_config(plan, root_dir="/"):
         lines.append('Acquire::ForceIPv4 "true";')
     if plan.needs_ignore_valid_until:
         lines.append('Acquire::Check-Valid-Until "false";')
+    return "\n".join(lines) + "\n"
+
+
+def apt_tuning_needs_changes(plan, root_dir="/"):
+    # type: (RepairPlan, str) -> bool
+    conf_path = os.path.join(root_dir, "etc", "apt", "apt.conf.d", "99-armath-apt-tuning")
+    expected = build_apt_tuning_text(plan)
+    if not os.path.isfile(conf_path):
+        return True
+    with open(conf_path, "r", encoding="utf-8", errors="replace") as fh:
+        return fh.read().replace("\r\n", "\n") != expected
+
+
+def write_apt_tuning_config(plan, root_dir="/"):
+    # type: (RepairPlan, str) -> str
+    """Write conservative APT timeout / IPv4 / Valid-Until drop-in config."""
+    conf_dir = os.path.join(root_dir, "etc", "apt", "apt.conf.d")
+    os.makedirs(conf_dir, exist_ok=True)
+    conf_path = os.path.join(conf_dir, "99-armath-apt-tuning")
     tmp_path = conf_path + ".armath-tmp"
     with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("\n".join(lines) + "\n")
+        fh.write(build_apt_tuning_text(plan))
     os.replace(tmp_path, conf_path)
     return conf_path
 

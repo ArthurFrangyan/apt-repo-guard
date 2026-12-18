@@ -4,6 +4,13 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-18
+
+### Fixed
+- **Twice-Installation Immutable Baseline Protection (`backup.py`, `cli.py`):**
+  - First successful `apply` seals an immutable read-only **`baseline`** snapshot (`/var/backups/armath-repo-guard/baseline/`) of the true original pre-install system (and also archives any pre-existing manual `/etc/apt/*.bak` files).
+  - Running `apply` a 2nd, 3rd, or 10th time NEVER overwrites `baseline`, skips creating duplicate backups when already converged (`already_converged: True`), and defaults `sudo armath-repo-guard restore` to **`baseline`** (archiving restored baselines under `restored-baseline-<timestamp>` so zero backups are ever deleted!).
+
 ## [0.1.1] - 2026-12-18
 
 ### Changed
