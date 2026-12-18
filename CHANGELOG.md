@@ -4,6 +4,13 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-18
+
+### Fixed
+- **Zero Leftovers on `restore` & New Complete `uninstall` (`backup.py`, `cli.py`, `uninstall.sh`):**
+  - `restore` now removes compiled `/etc/dconf/db/local` (when empty), runs `dconf update`, always unmasks `packagekit-offline-update.service`, and prunes empty directories left by removed drop-ins.
+  - Added `armath-repo-guard uninstall [--purge-backups]` and `sudo ./uninstall.sh` to restore active baseline and cleanly remove `/opt/armath-repo-guard` and `/usr/local/bin/armath-repo-guard`.
+
 ## [0.1.2] - 2026-12-18
 
 ### Fixed

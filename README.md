@@ -51,4 +51,5 @@ sudo ./armath-repo-guard restore
 | `fix-repos [--dry-run]` | Same safe mirror repair & verification without changing auto-update settings | Yes (unless `--dry-run`) |
 | `autoupdate {off\|on\|status}` | Turns background auto-updates off, back on, or shows status | Only for `off`/`on` |
 | `protect [--hold PKG ...]` | Prints installed browser versions; optionally freezes (`apt-mark hold`) specific packages (**OFF by default**) | Only if `--hold`/`--unhold` passed |
-| `restore [--list\|BACKUP_ID]` | Restores exact SHA-256 verified files and systemd timer states from backup | Yes |
+| `restore [--list\|BACKUP_ID]` | Restores exact SHA-256 verified original baseline files, `dconf`, and systemd timer states | Yes |
+| `uninstall [--purge-backups]` | Restores active baseline and removes `/opt/armath-repo-guard` & `/usr/local/bin/armath-repo-guard` (also `sudo ./uninstall.sh`) | Yes |

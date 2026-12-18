@@ -32,6 +32,21 @@ def _utc_stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
+def _prune_empty_parents(file_path, stop_dir):
+    # type: (str, str) -> None
+    stop_real = os.path.realpath(stop_dir)
+    cur = os.path.dirname(os.path.realpath(file_path))
+    while cur and cur != stop_real and cur.startswith(stop_real + os.sep):
+        try:
+            if not os.listdir(cur):
+                os.rmdir(cur)
+                cur = os.path.dirname(cur)
+            else:
+                break
+        except OSError:
+            break
+
+
 class BackupManager(object):
     """Protects an immutable pre-install `baseline` forever — twice-install NEVER overwrites or loses originals!"""
 
@@ -331,8 +346,10 @@ class BackupManager(object):
             os.replace(tmp_target, target)
             restored.append(target)
 
-        # 3. Delete any drop-in files created by armath-repo-guard across any run
+        # 3. Delete any drop-in files created by armath-repo-guard across any run & prune empty dirs
         backed_rels = set(e["rel_path"] for e in manifest.get("files", []))
+        removed_dconf = False
+        etc_root = os.path.join(self.root_dir, "etc")
         for rel_posix in manifest.get("created_files", []):
             if rel_posix in backed_rels:
                 continue
@@ -340,15 +357,38 @@ class BackupManager(object):
             if os.path.isfile(target):
                 os.remove(target)
                 removed.append(target)
+                if "dconf" in rel_posix:
+                    removed_dconf = True
+                _prune_empty_parents(target, etc_root)
 
-        # 4. Restore prior systemd auto-update timers on live Linux root
+        # If we removed our dconf override and local.d has no other files, remove compiled /etc/dconf/db/local
+        if removed_dconf:
+            dconf_local_d = os.path.join(self.root_dir, "etc", "dconf", "db", "local.d")
+            compiled_local = os.path.join(self.root_dir, "etc", "dconf", "db", "local")
+            if (not os.path.isdir(dconf_local_d) or not os.listdir(dconf_local_d)) and os.path.isfile(compiled_local):
+                os.remove(compiled_local)
+                removed.append(compiled_local)
+                _prune_empty_parents(compiled_local, etc_root)
+
+        # 4. Restore prior systemd auto-update timers, unmask offline update, and refresh dconf on live Linux
+        is_live_linux = os.name == "posix" and self.root_dir == os.path.realpath("/")
         prior_auto = manifest.get("autoupdate_before", {})
         prior_units = prior_auto.get("systemd_units", {}) if isinstance(prior_auto, dict) else {}
-        if prior_units:
-            set_autoupdate_on(root_dir=self.root_dir, prior_unit_states=prior_units, dry_run=False)
+        if is_live_linux:
+            set_autoupdate_on(root_dir=self.root_dir, prior_unit_states=prior_units or None, dry_run=False)
+            if removed_dconf:
+                try:
+                    subprocess.run(
+                        ["dconf", "update"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        universal_newlines=True,
+                        timeout=15,
+                    )
+                except OSError:
+                    pass
 
         # 5. Re-add any removed foreign arch on live Linux root
-        is_live_linux = os.name == "posix" and self.root_dir == os.path.realpath("/")
         if is_live_linux:
             for arch in manifest.get("removed_foreign_archs", []):
                 try:

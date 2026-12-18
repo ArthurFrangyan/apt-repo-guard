@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from typing import Callable, Dict, List, Optional, Tuple
@@ -496,6 +497,71 @@ def _cmd_restore(args):
     return 0
 
 
+def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_run=False):
+    # type: (str, Optional[str], bool, bool) -> Dict[str, object]
+    """Restore active baseline (if any) and cleanly remove installed /opt and /usr/local/bin files."""
+    bm = BackupManager(root_dir=root_dir, backup_root=backup_root)
+    notes = []  # type: List[str]
+    removed = []  # type: List[str]
+
+    if bm.has_sealed_baseline():
+        if dry_run:
+            notes.append("[DRY-RUN] Would restore sealed '{}' baseline before uninstalling.".format(BASELINE_ID))
+        else:
+            res = bm.restore_backup(backup_id=BASELINE_ID)
+            notes.append("Restored original pre-install baseline (archived at {}).".format(res.get("archived_as") or "backup dir"))
+
+    for rel in (
+        os.path.join("usr", "local", "bin", "armath-repo-guard"),
+        os.path.join("opt", "armath-repo-guard"),
+    ):
+        target = os.path.join(root_dir, rel)
+        if os.path.islink(target) or os.path.isfile(target):
+            if dry_run:
+                notes.append("[DRY-RUN] Would remove {}".format(target))
+            else:
+                os.unlink(target)
+                removed.append(target)
+        elif os.path.isdir(target):
+            if dry_run:
+                notes.append("[DRY-RUN] Would remove directory {}".format(target))
+            else:
+                shutil.rmtree(target)
+                removed.append(target)
+
+    if purge_backups and os.path.isdir(bm.backup_root):
+        if dry_run:
+            notes.append("[DRY-RUN] Would purge backups at {}".format(bm.backup_root))
+        else:
+            shutil.rmtree(bm.backup_root)
+            removed.append(bm.backup_root)
+            notes.append("Purged backup archive directory (--purge-backups requested).")
+    elif os.path.isdir(bm.backup_root):
+        notes.append("Kept archived backups safely at {} (pass --purge-backups to delete them too).".format(bm.backup_root))
+
+    return {"ok": True, "dry_run": dry_run, "removed": removed, "notes": notes}
+
+
+def _cmd_uninstall(args):
+    # type: (argparse.Namespace) -> int
+    err = _require_root_if_live(args.root, args.dry_run)
+    if err:
+        sys.stderr.write("ERROR: {}\n".format(err))
+        return 1
+    res = execute_uninstall(
+        root_dir=args.root,
+        backup_root=args.backup_dir,
+        purge_backups=args.purge_backups,
+        dry_run=args.dry_run,
+    )
+    for p in res.get("removed", []):
+        print("  removed: {}".format(p))
+    for n in res.get("notes", []):
+        print("  * {}".format(n))
+    print("OK: armath-repo-guard uninstalled cleanly.")
+    return 0
+
+
 def build_parser():
     # type: () -> argparse.ArgumentParser
     parser = argparse.ArgumentParser(
@@ -541,10 +607,15 @@ def build_parser():
     p_prot.add_argument("--hold", nargs="+", default=[], help="Optional package name(s) to freeze via apt-mark hold.")
     p_prot.add_argument("--unhold", nargs="+", default=[], help="Package name(s) to unfreeze via apt-mark unhold.")
 
-    p_rest = sub.add_parser("restore", help="Restore a previous timestamped backup cleanly.")
-    p_rest.add_argument("backup_id", nargs="?", default=None, help="Backup ID (omit to restore latest).")
+    p_rest = sub.add_parser("restore", help="Restore the original baseline (or a named step backup) cleanly.")
+    p_rest.add_argument("backup_id", nargs="?", default=None, help="Backup ID (omit to restore original baseline).")
     p_rest.add_argument("--list", action="store_true", help="List available backups.")
     _add_common(p_rest)
+
+    p_un = sub.add_parser("uninstall", help="Restore active baseline and remove installed /opt and /usr/local/bin CLI files.")
+    p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived /var/backups/armath-repo-guard folder.")
+    p_un.add_argument("--dry-run", action="store_true", help="Preview uninstall without removing anything.")
+    _add_common(p_un)
 
     return parser
 
@@ -565,5 +636,7 @@ def main(argv=None):
         return _cmd_protect(args)
     if args.command == "restore":
         return _cmd_restore(args)
+    if args.command == "uninstall":
+        return _cmd_uninstall(args)
     parser.print_help()
     return 0
