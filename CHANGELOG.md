@@ -4,6 +4,16 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-19
+
+### Added
+- **Best-Practice Terminal UI/UX (`tui.py`, `cli.py`, `install.sh`):**
+  - **Dual-Mode Terminal Experience:** Running `sudo armath-repo-guard` with no arguments on an interactive TTY opens a clean numbered guided menu; running with flags/pipes stays 100% deterministic and scriptable.
+  - **`NO_COLOR` & `LC_ALL=C` Adaptive Styling:** Honors `NO_COLOR`, `TERM=dumb`, `--no-color`, `--color={auto,always,never}`, and degrades gracefully from UTF-8 checkmarks/arrows to pure ASCII on minimal SSH locales.
+  - **Live Progress + Before → After Diff Preview & `[Y/n]` Confirmation:** Shows inline `[1/N]` probe progress on `stderr`, color-coded Before → After diffs before touching `/etc/apt`, and prompts `[Y/n]` interactively (skippable with `-y`/`--yes`).
+  - **Machine-Readable `--json`, Actionable Error Cards & Standard Exit Codes (`0/1/2/3/4/130`):** Structured JSON output on `diagnose`, `autoupdate status`, and `restore --list`; clean `Ctrl+C` (exit `130`) and `BrokenPipeError` handling; `Problem / Why / Fix` error hints.
+  - **Bash Tab-Completion (`completion bash`):** Installed to `/etc/bash_completion.d/armath-repo-guard` by `install.sh` and removed cleanly by `uninstall`.
+
 ## [0.1.3] - 2026-12-18
 
 ### Fixed

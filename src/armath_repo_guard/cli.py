@@ -1,6 +1,7 @@
-"""Command-line interface for armath-repo-guard (Python 3.6+ stdlib, zero PYTHONPATH)."""
+"""Best-practice POSIX/TUI CLI for armath-repo-guard (Python 3.6+ stdlib, zero PYTHONPATH)."""
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -27,6 +28,15 @@ from .sources import (
     plan_repo_repairs,
     write_apt_tuning_config,
 )
+from .tui import (
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_OK,
+    EXIT_PERMISSION,
+    EXIT_PREFLIGHT,
+    Console,
+    bash_completion_script,
+)
 
 
 def _is_live_linux_root(root_dir):
@@ -34,12 +44,16 @@ def _is_live_linux_root(root_dir):
     return os.name == "posix" and os.path.realpath(root_dir) == os.path.realpath("/")
 
 
-def _require_root_if_live(root_dir, dry_run):
-    # type: (str, bool) -> Optional[str]
+def _require_root_if_live(root_dir, dry_run, cmd_hint="armath-repo-guard apply"):
+    # type: (str, bool, str) -> Optional[Tuple[str, str, str]]
     if dry_run or not _is_live_linux_root(root_dir):
         return None
     if hasattr(os, "geteuid") and os.geteuid() != 0:
-        return "This action modifies /etc/apt and systemd timers. Please re-run with sudo."
+        return (
+            "Administrator privileges required.",
+            "This command edits files under /etc/apt, /etc/polkit-1, /etc/dconf, or systemd timers.",
+            "sudo {}".format(cmd_hint),
+        )
     return None
 
 
@@ -70,50 +84,112 @@ def run_apt_update_verify():
         return 1, str(exc)
 
 
-def _print_plan_summary(profile, plan, auto_state, locks):
-    # type: (SystemProfile, RepairPlan, Dict[str, object], List[Tuple[str, str]]) -> None
-    print("=== Armath Repo Guard v{} — System Report ===".format(__version__))
-    print("OS         : {} (id={}, version={}, codename={})".format(
-        profile.pretty_name, profile.distro_id, profile.version_id or "?", profile.codename or "?"
-    ))
-    print("Arch       : primary={}, foreign={}".format(
-        profile.primary_arch or "?",
-        ", ".join(profile.foreign_archs) if profile.foreign_archs else "none",
-    ))
-    print("IPv6 route : {}".format("yes" if profile.has_ipv6_default_route else "no (will prefer IPv4)"))
-    print("Clock year : {}{}".format(
-        profile.clock_year, " [WARNING: looks behind real date!]" if profile.clock_looks_wrong else " [OK]"
-    ))
+def _make_console(args, stdout=None, stderr=None, stdin=None):
+    # type: (argparse.Namespace, Optional[object], Optional[object], Optional[object]) -> Console
+    color = "never" if getattr(args, "no_color", False) else getattr(args, "color", "auto")
+    return Console(
+        color_mode=color,
+        quiet=getattr(args, "quiet", False),
+        verbose=getattr(args, "verbose", False),
+        stdout=stdout,
+        stderr=stderr,
+        stdin=stdin,
+    )
+
+
+def _print_plan_summary(con, profile, plan, auto_state, locks, baseline_sealed=False):
+    # type: (Console, SystemProfile, RepairPlan, Dict[str, object], List[Tuple[str, str]], bool) -> None
+    con.banner(
+        "Armath Repo Guard v{}".format(__version__),
+        "Safe EOL APT Mirror Repair & Ubuntu Shutdown-Update Guard",
+    )
+
+    clock_val = str(profile.clock_year) + (
+        " " + con.badge("WARN", "CLOCK BEHIND") if profile.clock_looks_wrong else " " + con.badge("OK")
+    )
+    lock_val = (
+        con.badge("WARN", "BUSY") + " " + ", ".join("{} ({})".format(p, h) for p, h in locks)
+        if locks
+        else con.badge("OK", "CLEAR")
+    )
+    if profile.distro_id == "ubuntu":
+        auto_status = (
+            con.badge("OK", "BLOCKED")
+            if auto_state.get("no_autoupdate_conf_exists") and auto_state.get("polkit_shutdown_block_active")
+            else con.badge("WARN", "ACTIVE")
+        )
+        if auto_state.get("staged_offline_update"):
+            auto_status += " " + con.badge("FAIL", "STUCK SHUTDOWN UPDATE")
+    else:
+        auto_status = con.badge("INFO", "UBUNTU-ONLY (UNTOUCHED)")
+
+    base_val = con.badge("OK", "SEALED") if baseline_sealed else con.badge("INFO", "WILL SEAL ON FIRST APPLY")
+    rows = [
+        ("System", "{} ({}, {}, {})".format(profile.pretty_name, profile.distro_id, profile.version_id or "?", profile.codename or "?")),
+        ("Architecture", "primary={}, foreign={}".format(profile.primary_arch or "?", ", ".join(profile.foreign_archs) if profile.foreign_archs else "none")),
+        ("IPv6 Route", "yes" if profile.has_ipv6_default_route else "no (IPv4 preferred)"),
+        ("Clock Year", clock_val),
+        ("APT Locks", lock_val),
+        ("Ubuntu Updates", auto_status),
+        ("Original Backup", base_val),
+    ]
     if profile.browsers:
         b_list = ", ".join("{}={}".format(k, v) for k, v in sorted(profile.browsers.items()))
-        print("Browsers   : {} (untouched)".format(b_list))
-    print("APT Locks  : {}".format(
-        ", ".join("{} ({})".format(p, h) for p, h in locks) if locks else "none (clear)"
-    ))
-    print("Auto-Update: 99-armath-no-autoupdate={}, shutdown-block={}, staged-shutdown-update={}, Prompt={}".format(
-        "present (OFF)" if auto_state.get("no_autoupdate_conf_exists") else "absent",
-        "ON" if auto_state.get("polkit_shutdown_block_active") else "off",
-        "YES (stuck!)" if auto_state.get("staged_offline_update") else "no",
-        auto_state.get("release_upgrades_prompt") or "n/a",
-    ))
-    print("")
-    print("--- Repository Live Probe Plan ({} active line(s)) ---".format(len(plan.actions)))
+        rows.append(("Legacy Browsers", "{} (never modified)".format(b_list)))
+    con.kv_table(rows)
+
+    con.section("Repository Live Probe ({} active line(s))".format(len(plan.actions)))
+    diffs = []  # type: List[Tuple[str, str, str]]
     for act in plan.actions:
-        tag = act.action.upper()
-        print("[{:12s}] {}:{}  {} {}".format(
-            tag, os.path.basename(act.entry.file_path), act.entry.line_no, act.entry.uri, act.entry.suite
-        ))
-        print("               Reason: {}".format(act.reason))
+        loc = "{}:{}".format(os.path.basename(act.entry.file_path), act.entry.line_no)
+        con.write_out("  {}  {}  {} {}".format(con.badge(act.action), loc, act.entry.uri, act.entry.suite))
+        if con.verbose or act.action != "keep":
+            con.write_out("               {}".format(con.style(act.reason, con.ANSI_DIM)))
         if act.action in ("rewrite_url", "disable_line", "pin_arch"):
-            print("               New   : {}".format(act.new_line))
+            diffs.append((loc, act.entry.raw_line, act.new_line))
+
+    if diffs:
+        con.diff_box("Planned Before {} After Changes".format(con.sym_arrow), diffs)
+
     if plan.remove_foreign_archs:
-        print("\n[SAFE CLEAN  ] Unused bogus foreign arch(es) to remove: {}".format(
-            ", ".join(plan.remove_foreign_archs)
+        con.write_out("\n  {} Unused bogus foreign arch(es) to remove: {}".format(
+            con.badge("CHANGE", "CLEAN"), ", ".join(plan.remove_foreign_archs)
         ))
     if plan.warnings:
-        print("\n--- Warnings ---")
+        con.section("Warnings")
         for w in plan.warnings:
-            print("  * {}".format(w))
+            con.write_out("  {} {}".format(con.badge("WARN"), w))
+
+
+def _serialize_diagnose_json(profile, plan, auto_state, locks, baseline_sealed, apt_rc=None, findings=None):
+    # type: (SystemProfile, RepairPlan, Dict[str, object], List[Tuple[str, str]], bool, Optional[int], Optional[List[Dict[str, str]]]) -> Dict[str, object]
+    return {
+        "version": __version__,
+        "profile": profile.to_dict(),
+        "baseline_sealed": baseline_sealed,
+        "locks": [{"path": p, "holder": h} for p, h in locks],
+        "autoupdate": auto_state,
+        "offline_detected": plan.offline_detected,
+        "remove_foreign_archs": list(plan.remove_foreign_archs),
+        "warnings": list(plan.warnings),
+        "actions": [
+            {
+                "file": act.entry.file_path,
+                "line": act.entry.line_no,
+                "uri": act.entry.uri,
+                "suite": act.entry.suite,
+                "category": act.entry.category,
+                "action": act.action,
+                "reason": act.reason,
+                "old_line": act.entry.raw_line,
+                "new_line": act.new_line,
+                "probe_status": act.old_probe.status,
+            }
+            for act in plan.actions
+        ],
+        "apt_update_rc": apt_rc,
+        "apt_findings": list(findings or []),
+    }
 
 
 def execute_apply(
@@ -129,9 +205,10 @@ def execute_apply(
     probe_fn=probe_apt_repo,
     candidate_map=None,
     apt_verify_fn=run_apt_update_verify,
+    on_probe_progress=None,
 ):
-    # type: (str, Optional[str], bool, bool, bool, float, bool, bool, bool, Callable[..., ProbeResult], Optional[Dict[str, str]], Callable[[], Tuple[int, str]]) -> Dict[str, object]
-    """Transactional apply with pre-change SHA-256 backup and automatic rollback on verify failure."""
+    # type: (str, Optional[str], bool, bool, bool, float, bool, bool, bool, Callable[..., ProbeResult], Optional[Dict[str, str]], Callable[[], Tuple[int, str]], Optional[Callable[[int, int, str], None]]) -> Dict[str, object]
+    """Transactional apply with immutable pre-install baseline, converged no-op skip, and auto-rollback."""
     profile = detect_system_profile(root_dir=root_dir)
     auto_state = inspect_autoupdate_state(root_dir=root_dir)
     locks = inspect_apt_locks(root_dir=root_dir)
@@ -141,6 +218,7 @@ def execute_apply(
         if not ok_lock:
             return {
                 "ok": False,
+                "exit_code": EXIT_PREFLIGHT,
                 "rolled_back": False,
                 "error": "Timed out waiting for dpkg/apt locks: {}".format(still_held),
             }
@@ -154,6 +232,7 @@ def execute_apply(
             disable_dead_ppas=disable_dead_ppas,
             candidate_map=candidate_map,
             timeout=timeout,
+            on_probe_progress=on_probe_progress,
         )
         if do_repos
         else RepairPlan()
@@ -171,8 +250,6 @@ def execute_apply(
 
     bm = BackupManager(root_dir=root_dir, backup_root=backup_root)
 
-    # Smart idempotency check: if already configured with a sealed original baseline & 0 changes needed,
-    # NEVER create redundant backups or overwrite anything!
     will_apply_autoupdate = bool(do_autoupdate_off and (profile.distro_id == "ubuntu" or force_autoupdate))
     repos_need_work = bool(
         do_repos
@@ -213,7 +290,6 @@ def execute_apply(
             "findings": [],
         }
 
-    # Ensure immutable `baseline` exists ONCE (NEVER overwritten on 2nd/3rd install!), plus per-step rollback copy
     _, created_new_baseline = bm.ensure_baseline(profile=profile, autoupdate_state=auto_state)
     step_backup_id = (
         BASELINE_ID
@@ -267,7 +343,6 @@ def execute_apply(
     else:
         bm.record_post_state(BASELINE_ID, created_files=created_files, removed_foreign_archs=removed_arches)
 
-    # Transactional post-apply verification & automatic rollback on fatal apt-get update error!
     apt_rc = 0
     apt_out = ""
     findings = []  # type: List[Dict[str, str]]
@@ -286,6 +361,7 @@ def execute_apply(
             rolled_back = True
             return {
                 "ok": False,
+                "exit_code": EXIT_ERROR,
                 "rolled_back": True,
                 "backup_id": step_backup_id,
                 "profile": profile,
@@ -321,185 +397,9 @@ def execute_apply(
     }
 
 
-def _cmd_diagnose(args):
-    # type: (argparse.Namespace) -> int
-    profile = detect_system_profile(root_dir=args.root)
-    auto_state = inspect_autoupdate_state(root_dir=args.root)
-    locks = inspect_apt_locks(root_dir=args.root)
-    entries = parse_sources_files(root_dir=args.root)
-    plan = plan_repo_repairs(
-        entries=entries,
-        profile=profile,
-        disable_dead_ppas=args.disable_dead_ppas,
-        timeout=args.timeout,
-    )
-    _print_plan_summary(profile, plan, auto_state, locks)
-
-    if args.check_apt_output and _is_live_linux_root(args.root):
-        print("\n--- Live Read-Only `apt-get update` Classification ---")
-        rc, out = run_apt_update_verify()
-        findings = classify_apt_update_output(out)
-        print("Exit code: {}".format(rc))
-        if findings:
-            for item in findings:
-                print("  [{}] {} -> {}".format(item["severity"].upper(), item["summary"], item["hint"]))
-        elif rc == 0:
-            print("  [OK] apt-get update succeeded cleanly with zero recognized warnings/errors.")
-        else:
-            print("  Raw output tail:\n{}".format("\n".join(out.splitlines()[-15:])))
-
-    print("\n(Read-only diagnose complete — ZERO files were modified.)")
-    return 0
-
-
-def _cmd_apply_or_fix(args, do_repos, do_autoupdate_off):
-    # type: (argparse.Namespace, bool, bool) -> int
-    err = _require_root_if_live(args.root, args.dry_run)
-    if err:
-        sys.stderr.write("ERROR: {}\n".format(err))
-        return 1
-
-    res = execute_apply(
-        root_dir=args.root,
-        backup_root=args.backup_dir,
-        dry_run=args.dry_run,
-        disable_dead_ppas=getattr(args, "disable_dead_ppas", False),
-        skip_apt_verify=getattr(args, "skip_apt_verify", False),
-        timeout=getattr(args, "timeout", 5.0),
-        do_repos=do_repos,
-        do_autoupdate_off=do_autoupdate_off,
-        force_autoupdate=getattr(args, "autoupdate_all_distros", False) or getattr(args, "force", False),
-    )
-    if res.get("dry_run"):
-        _print_plan_summary(res["profile"], res["plan"], res["auto_state"], res["locks"])
-        print("\n(Dry-run complete — ZERO files were modified.)")
-        return 0
-
-    if not res.get("ok"):
-        sys.stderr.write("ERROR: {}\n".format(res.get("error", "Apply failed")))
-        for item in res.get("findings", []):
-            sys.stderr.write("  [{}] {} -> {}\n".format(item["severity"].upper(), item["summary"], item["hint"]))
-        return 1
-
-    print("Backup saved: {}".format(res["backup_id"]))
-    if res.get("modified_files"):
-        print("Updated files: {}".format(", ".join(res["modified_files"])))
-    for note in res.get("notes", []):
-        print("  * {}".format(note))
-    for item in res.get("findings", []):
-        print("  [{}] {} -> {}".format(item["severity"].upper(), item["summary"], item["hint"]))
-    print("OK: Completed safely. Undo anytime with `sudo armath-repo-guard restore`.")
-    return 0
-
-
-def _cmd_autoupdate(args):
-    # type: (argparse.Namespace) -> int
-    if args.mode == "status":
-        state = inspect_autoupdate_state(root_dir=args.root)
-        print("99-armath-no-autoupdate  : {}".format("OFF (active)" if state["no_autoupdate_conf_exists"] else "absent"))
-        print("Polkit shutdown blocker  : {}".format("active (blocked)" if state["polkit_shutdown_block_active"] else "absent"))
-        print("GNOME dconf blocker      : {}".format("active (no download)" if state["dconf_no_autoupdate_exists"] else "absent"))
-        print("Staged shutdown update   : {}".format("YES (stuck markers found!)" if state["staged_offline_update"] else "none"))
-        print("release-upgrades Prompt  : {}".format(state["release_upgrades_prompt"] or "n/a"))
-        units = state.get("systemd_units", {})
-        if isinstance(units, dict) and units:
-            for unit, st in sorted(units.items()):
-                print("  {:<32s}: {}".format(unit, st))
-        return 0
-
-    err = _require_root_if_live(args.root, args.dry_run)
-    if err:
-        sys.stderr.write("ERROR: {}\n".format(err))
-        return 1
-
-    if args.mode == "off":
-        profile = detect_system_profile(root_dir=args.root)
-        if profile.distro_id != "ubuntu" and not args.force:
-            print("No changes made: auto-update & shutdown-update blocking is Ubuntu-only by default (detected '{}'). Pass `--force` to apply on non-Ubuntu.".format(profile.distro_id))
-            return 0
-        return _cmd_apply_or_fix(args, do_repos=False, do_autoupdate_off=True)
-
-    notes = set_autoupdate_on(root_dir=args.root, dry_run=args.dry_run)
-    for note in notes:
-        print("  * {}".format(note))
-    return 0
-
-
-def _cmd_protect(args):
-    # type: (argparse.Namespace) -> int
-    profile = detect_system_profile(root_dir=args.root)
-    print("Detected installed browsers:")
-    if profile.browsers:
-        for pkg, ver in sorted(profile.browsers.items()):
-            print("  * {} = {}".format(pkg, ver))
-    else:
-        print("  (none detected via dpkg on this host)")
-
-    if not args.hold and not args.unhold:
-        print("\nNote: Package freezing (`apt-mark hold`) is OFF by default so future library installs are not blocked.")
-        print("Pass `--hold <pkg>` only if you explicitly want to freeze a package version.")
-        return 0
-
-    err = _require_root_if_live(args.root, False)
-    if err:
-        sys.stderr.write("ERROR: {}\n".format(err))
-        return 1
-
-    for pkg in args.hold:
-        proc = subprocess.run(
-            ["apt-mark", "hold", pkg],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
-            timeout=15,
-        )
-        print((proc.stdout or proc.stderr).strip())
-    for pkg in args.unhold:
-        proc = subprocess.run(
-            ["apt-mark", "unhold", pkg],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
-            timeout=15,
-        )
-        print((proc.stdout or proc.stderr).strip())
-    return 0
-
-
-def _cmd_restore(args):
-    # type: (argparse.Namespace) -> int
-    bm = BackupManager(root_dir=args.root, backup_root=args.backup_dir)
-    if args.list:
-        items = bm.list_backups()
-        if not items:
-            print("No backups found in {}".format(bm.backup_root))
-            return 0
-        for item in items:
-            tag = " [ORIGINAL PRE-INSTALL]" if item.get("is_baseline") else ""
-            print("{}{}  ({})  files={}".format(
-                item.get("backup_id"), tag, item.get("created_utc"), len(item.get("files", []))
-            ))
-        return 0
-
-    err = _require_root_if_live(args.root, False)
-    if err:
-        sys.stderr.write("ERROR: {}\n".format(err))
-        return 1
-
-    try:
-        res = bm.restore_backup(backup_id=args.backup_id)
-    except (FileNotFoundError, IOError) as exc:
-        sys.stderr.write("ERROR: {}\n".format(exc))
-        return 1
-    print("Restored backup '{}' ({} files restored, {} drop-ins removed).".format(
-        res["backup_id"], len(res["restored_files"]), len(res["removed_created_files"])
-    ))
-    return 0
-
-
 def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_run=False):
     # type: (str, Optional[str], bool, bool) -> Dict[str, object]
-    """Restore active baseline (if any) and cleanly remove installed /opt and /usr/local/bin files."""
+    """Restore active baseline (if any) and cleanly remove installed /opt, /usr/local/bin, and completion files."""
     bm = BackupManager(root_dir=root_dir, backup_root=backup_root)
     notes = []  # type: List[str]
     removed = []  # type: List[str]
@@ -513,6 +413,7 @@ def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_r
 
     for rel in (
         os.path.join("usr", "local", "bin", "armath-repo-guard"),
+        os.path.join("etc", "bash_completion.d", "armath-repo-guard"),
         os.path.join("opt", "armath-repo-guard"),
     ):
         target = os.path.join(root_dir, rel)
@@ -542,12 +443,269 @@ def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_r
     return {"ok": True, "dry_run": dry_run, "removed": removed, "notes": notes}
 
 
-def _cmd_uninstall(args):
-    # type: (argparse.Namespace) -> int
-    err = _require_root_if_live(args.root, args.dry_run)
-    if err:
-        sys.stderr.write("ERROR: {}\n".format(err))
-        return 1
+def _cmd_diagnose(args, con, probe_fn=probe_apt_repo):
+    # type: (argparse.Namespace, Console, Callable[..., ProbeResult]) -> int
+    profile = detect_system_profile(root_dir=args.root)
+    auto_state = inspect_autoupdate_state(root_dir=args.root)
+    locks = inspect_apt_locks(root_dir=args.root)
+    bm = BackupManager(root_dir=args.root, backup_root=args.backup_dir)
+    entries = parse_sources_files(root_dir=args.root)
+    plan = plan_repo_repairs(
+        entries=entries,
+        profile=profile,
+        probe_fn=probe_fn,
+        disable_dead_ppas=args.disable_dead_ppas,
+        timeout=args.timeout,
+        on_probe_progress=None if args.json else con.step_progress,
+    )
+    con.clear_progress()
+
+    apt_rc = None
+    findings = []  # type: List[Dict[str, str]]
+    apt_out = ""
+    if args.check_apt_output and _is_live_linux_root(args.root):
+        apt_rc, apt_out = run_apt_update_verify()
+        findings = classify_apt_update_output(apt_out)
+
+    if args.json:
+        payload = _serialize_diagnose_json(
+            profile, plan, auto_state, locks, bm.has_sealed_baseline(), apt_rc=apt_rc, findings=findings
+        )
+        con.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")  # type: ignore
+        return EXIT_OK
+
+    _print_plan_summary(con, profile, plan, auto_state, locks, baseline_sealed=bm.has_sealed_baseline())
+    if apt_rc is not None:
+        con.section("Live `apt-get update` Classification (exit {})".format(apt_rc))
+        if findings:
+            for item in findings:
+                con.write_out("  {} {}".format(con.badge(item["severity"]), item["summary"]))
+                con.write_out("     {} {}".format(con.style("Fix:", con.ANSI_GREEN), item["hint"]))
+        elif apt_rc == 0:
+            con.write_out("  {} apt-get update succeeded cleanly with zero warnings/errors.".format(con.badge("OK")))
+        else:
+            con.write_out("\n".join(apt_out.splitlines()[-12:]))
+
+    con.write_out("")
+    con.write_out(con.style("Read-only diagnose complete — ZERO files were modified.", con.ANSI_DIM))
+    if plan.has_source_edits or (profile.distro_id == "ubuntu" and autoupdate_needs_changes(root_dir=args.root)):
+        con.write_out("Next step: {}".format(con.style("sudo armath-repo-guard apply", con.ANSI_BOLD)))
+    return EXIT_OK
+
+
+def _cmd_apply_or_fix(args, con, do_repos, do_autoupdate_off, input_fn=None, probe_fn=probe_apt_repo, apt_verify_fn=run_apt_update_verify):
+    # type: (argparse.Namespace, Console, bool, bool, Optional[Callable[[str], str]], Callable[..., ProbeResult], Callable[[], Tuple[int, str]]) -> int
+    cmd_label = "armath-repo-guard {}".format(args.command or "apply")
+    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint=cmd_label)
+    if perm_err:
+        con.error_box(perm_err[0], perm_err[1], perm_err[2])
+        return EXIT_PERMISSION
+
+    bm = BackupManager(root_dir=args.root, backup_root=args.backup_dir)
+    # Preview plan first so interactive users ALWAYS see Before -> After before confirming!
+    preview = execute_apply(
+        root_dir=args.root,
+        backup_root=args.backup_dir,
+        dry_run=True,
+        disable_dead_ppas=getattr(args, "disable_dead_ppas", False),
+        timeout=getattr(args, "timeout", 5.0),
+        do_repos=do_repos,
+        do_autoupdate_off=do_autoupdate_off,
+        force_autoupdate=getattr(args, "autoupdate_all_distros", False) or getattr(args, "force", False),
+        probe_fn=probe_fn,
+        on_probe_progress=con.step_progress,
+    )
+    con.clear_progress()
+    _print_plan_summary(
+        con,
+        preview["profile"],
+        preview["plan"],
+        preview["auto_state"],
+        preview["locks"],
+        baseline_sealed=bm.has_sealed_baseline(),
+    )
+
+    if args.dry_run:
+        con.write_out("\n" + con.style("Dry-run complete — ZERO files were modified.", con.ANSI_DIM))
+        return EXIT_OK
+
+    if not con.confirm(
+        "\nApply these verified changes (with immutable backup & auto-rollback)?",
+        default_yes=True,
+        assume_yes=getattr(args, "yes", False),
+        input_fn=input_fn,
+    ):
+        con.write_out("Cancelled — ZERO files were modified.")
+        return EXIT_OK
+
+    res = execute_apply(
+        root_dir=args.root,
+        backup_root=args.backup_dir,
+        dry_run=False,
+        disable_dead_ppas=getattr(args, "disable_dead_ppas", False),
+        skip_apt_verify=getattr(args, "skip_apt_verify", False),
+        timeout=getattr(args, "timeout", 5.0),
+        do_repos=do_repos,
+        do_autoupdate_off=do_autoupdate_off,
+        force_autoupdate=getattr(args, "autoupdate_all_distros", False) or getattr(args, "force", False),
+        probe_fn=probe_fn,
+        apt_verify_fn=apt_verify_fn,
+    )
+
+    if not res.get("ok"):
+        con.error_box(
+            str(res.get("error", "Apply failed")),
+            why="Post-apply verification detected a fatal APT error and automatically restored your backup.",
+            fix="sudo armath-repo-guard diagnose --check-apt-output",
+        )
+        for item in res.get("findings", []):
+            con.write_err("  {} {} -> {}".format(con.badge(item["severity"]), item["summary"], item["hint"]))
+        return int(res.get("exit_code", EXIT_ERROR))
+
+    con.section("Result")
+    con.write_out("  {} Backup protected: {}".format(con.badge("OK"), res["backup_id"]))
+    if res.get("modified_files"):
+        con.write_out("  Updated files: {}".format(", ".join(res["modified_files"])))
+    for note in res.get("notes", []):
+        con.write_out("  * {}".format(note))
+    for item in res.get("findings", []):
+        con.write_out("  {} {} -> {}".format(con.badge(item["severity"]), item["summary"], item["hint"]))
+    con.write_out("\n  Undo anytime: {}".format(con.style("sudo armath-repo-guard restore", con.ANSI_BOLD)))
+    return EXIT_OK
+
+
+def _cmd_autoupdate(args, con):
+    # type: (argparse.Namespace, Console) -> int
+    if args.mode == "status":
+        state = inspect_autoupdate_state(root_dir=args.root)
+        if args.json:
+            con.stdout.write(json.dumps(state, indent=2, sort_keys=True) + "\n")  # type: ignore
+            return EXIT_OK
+        con.banner("Ubuntu Auto-Update & Shutdown-Update Status")
+        rows = [
+            ("99-armath-no-autoupdate", con.badge("OK", "OFF") if state["no_autoupdate_conf_exists"] else con.badge("WARN", "ABSENT")),
+            ("Polkit Shutdown Block", con.badge("OK", "BLOCKED") if state["polkit_shutdown_block_active"] else con.badge("WARN", "ABSENT")),
+            ("GNOME dconf Override", con.badge("OK", "NO DOWNLOAD") if state["dconf_no_autoupdate_exists"] else con.badge("WARN", "ABSENT")),
+            ("Staged Shutdown Update", con.badge("FAIL", "STUCK MARKERS") if state["staged_offline_update"] else con.badge("OK", "NONE")),
+            ("release-upgrades Prompt", str(state["release_upgrades_prompt"] or "n/a")),
+        ]
+        units = state.get("systemd_units", {})
+        if isinstance(units, dict):
+            for unit, st in sorted(units.items()):
+                rows.append((unit, str(st)))
+        con.kv_table(rows)
+        return EXIT_OK
+
+    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="armath-repo-guard autoupdate {}".format(args.mode))
+    if perm_err:
+        con.error_box(perm_err[0], perm_err[1], perm_err[2])
+        return EXIT_PERMISSION
+
+    if args.mode == "off":
+        profile = detect_system_profile(root_dir=args.root)
+        if profile.distro_id != "ubuntu" and not args.force:
+            con.write_out("{} No changes made: auto-update & shutdown-update blocking is Ubuntu-only by default (detected '{}').".format(
+                con.badge("INFO"), profile.distro_id
+            ))
+            con.write_out("  Pass `--force` if you explicitly want to apply on non-Ubuntu.")
+            return EXIT_OK
+        return _cmd_apply_or_fix(args, con, do_repos=False, do_autoupdate_off=True)
+
+    notes = set_autoupdate_on(root_dir=args.root, dry_run=args.dry_run)
+    for note in notes:
+        con.write_out("  * {}".format(note))
+    return EXIT_OK
+
+
+def _cmd_protect(args, con):
+    # type: (argparse.Namespace, Console) -> int
+    profile = detect_system_profile(root_dir=args.root)
+    con.section("Detected Installed Browsers")
+    if profile.browsers:
+        con.kv_table([(pkg, ver + " (untouched)") for pkg, ver in sorted(profile.browsers.items())])
+    else:
+        con.write_out("  (none detected via dpkg on this host)")
+
+    if not args.hold and not args.unhold:
+        con.write_out("\nNote: Package freezing (`apt-mark hold`) is OFF by default so future library installs are not blocked.")
+        con.write_out("Pass `--hold <pkg>` only if you explicitly want to freeze a package version.")
+        return EXIT_OK
+
+    perm_err = _require_root_if_live(args.root, False, cmd_hint="armath-repo-guard protect")
+    if perm_err:
+        con.error_box(perm_err[0], perm_err[1], perm_err[2])
+        return EXIT_PERMISSION
+
+    for pkg in args.hold:
+        proc = subprocess.run(["apt-mark", "hold", pkg], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
+        con.write_out((proc.stdout or proc.stderr).strip())
+    for pkg in args.unhold:
+        proc = subprocess.run(["apt-mark", "unhold", pkg], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
+        con.write_out((proc.stdout or proc.stderr).strip())
+    return EXIT_OK
+
+
+def _cmd_restore(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    bm = BackupManager(root_dir=args.root, backup_root=args.backup_dir)
+    if args.list:
+        items = bm.list_backups()
+        if args.json:
+            con.stdout.write(json.dumps({"backup_root": bm.backup_root, "backups": items}, indent=2, sort_keys=True) + "\n")  # type: ignore
+            return EXIT_OK
+        con.section("Available Backups ({})".format(bm.backup_root))
+        if not items:
+            con.write_out("  (none)")
+            return EXIT_OK
+        for item in items:
+            tag = " " + con.badge("OK", "ORIGINAL PRE-INSTALL") if item.get("is_baseline") else ""
+            con.write_out("  {}{}  ({})  files={}".format(
+                item.get("backup_id"), tag, item.get("created_utc"), len(item.get("files", []))
+            ))
+        return EXIT_OK
+
+    perm_err = _require_root_if_live(args.root, False, cmd_hint="armath-repo-guard restore")
+    if perm_err:
+        con.error_box(perm_err[0], perm_err[1], perm_err[2])
+        return EXIT_PERMISSION
+
+    target_id = args.backup_id or (BASELINE_ID if bm.has_sealed_baseline() else "latest")
+    if not con.confirm(
+        "Restore '{}' backup (original files will be verified by SHA-256 first)?".format(target_id),
+        default_yes=True,
+        assume_yes=getattr(args, "yes", False),
+        input_fn=input_fn,
+    ):
+        con.write_out("Cancelled — nothing restored.")
+        return EXIT_OK
+
+    try:
+        res = bm.restore_backup(backup_id=args.backup_id)
+    except (FileNotFoundError, IOError) as exc:
+        con.error_box(str(exc), why="No matching verified backup was found.", fix="sudo armath-repo-guard restore --list")
+        return EXIT_ERROR
+    con.write_out("{} Restored '{}' ({} files restored, {} drop-ins removed).".format(
+        con.badge("OK"), res["backup_id"], len(res["restored_files"]), len(res["removed_created_files"])
+    ))
+    return EXIT_OK
+
+
+def _cmd_uninstall(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="armath-repo-guard uninstall")
+    if perm_err:
+        con.error_box(perm_err[0], perm_err[1], perm_err[2])
+        return EXIT_PERMISSION
+
+    if not args.dry_run and not con.confirm(
+        "Restore active baseline (if any) and uninstall armath-repo-guard?",
+        default_yes=False,
+        assume_yes=getattr(args, "yes", False),
+        input_fn=input_fn,
+    ):
+        con.write_out("Cancelled — nothing removed.")
+        return EXIT_OK
+
     res = execute_uninstall(
         root_dir=args.root,
         backup_root=args.backup_dir,
@@ -555,88 +713,177 @@ def _cmd_uninstall(args):
         dry_run=args.dry_run,
     )
     for p in res.get("removed", []):
-        print("  removed: {}".format(p))
+        con.write_out("  removed: {}".format(p))
     for n in res.get("notes", []):
-        print("  * {}".format(n))
-    print("OK: armath-repo-guard uninstalled cleanly.")
-    return 0
+        con.write_out("  * {}".format(n))
+    con.write_out("{} armath-repo-guard uninstalled cleanly.".format(con.badge("OK")))
+    return EXIT_OK
+
+
+def _run_interactive_menu(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    profile = detect_system_profile(root_dir=args.root)
+    bm = BackupManager(root_dir=args.root, backup_root=args.backup_dir)
+    con.banner(
+        "Armath Repo Guard v{} — Interactive Terminal".format(__version__),
+        "{} ({}) | Baseline Backup: {}".format(
+            profile.pretty_name, profile.primary_arch or "?", "SEALED" if bm.has_sealed_baseline() else "none yet"
+        ),
+    )
+    choice = con.menu_prompt(
+        "Choose an action",
+        [
+            ("1", "Diagnose system & test all APT mirrors live (read-only, changes nothing)"),
+            ("2", "Preview & Apply verified repo fixes + Ubuntu shutdown-update block"),
+            ("3", "Check Ubuntu auto-update & shutdown-update status"),
+            ("4", "List & restore original pre-install backup"),
+            ("5", "Print Bash tab-completion setup"),
+        ],
+        input_fn=input_fn,
+    )
+    extra = []
+    if getattr(args, "no_color", False):
+        extra.append("--no-color")
+    elif getattr(args, "color", "auto") != "auto":
+        extra.extend(["--color", args.color])
+    if getattr(args, "quiet", False):
+        extra.append("--quiet")
+    if getattr(args, "verbose", False):
+        extra.append("--verbose")
+    if choice == "q":
+        return EXIT_OK
+    if choice == "1":
+        return main(["diagnose", "--check-apt-output", "--root", args.root] + extra)
+    if choice == "2":
+        return main(["apply", "--root", args.root] + extra)
+    if choice == "3":
+        return main(["autoupdate", "status", "--root", args.root] + extra)
+    if choice == "4":
+        return main(["restore", "--root", args.root] + extra)
+    if choice == "5":
+        con.stdout.write(bash_completion_script())  # type: ignore
+        return EXIT_OK
+    return EXIT_OK
 
 
 def build_parser():
     # type: () -> argparse.ArgumentParser
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--color", choices=["auto", "always", "never"], default="auto", help="ANSI color output (respects NO_COLOR).")
+    shared.add_argument("--no-color", action="store_true", help="Disable ANSI colors (same as --color never / NO_COLOR=1).")
+    shared.add_argument("-q", "--quiet", action="store_true", help="Suppress non-essential output.")
+    shared.add_argument("-v", "--verbose", action="store_true", help="Show detailed step/probe logs.")
+    shared.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation prompts (for scripts/automation).")
+
+    epilog = (
+        "Examples:\n"
+        "  sudo armath-repo-guard                          Open interactive terminal menu\n"
+        "  sudo armath-repo-guard diagnose --check-apt-output\n"
+        "  sudo armath-repo-guard apply                    Preview diff, confirm [Y/n], apply & verify\n"
+        "  sudo armath-repo-guard apply -y                 Non-interactive apply (auto-rolls back on error)\n"
+        "  sudo armath-repo-guard diagnose --json          Machine-readable JSON output\n"
+        "  sudo armath-repo-guard restore                  Restore original pre-install baseline\n\n"
+        "Exit Codes:\n"
+        "  0 = Success   1 = Verification/Runtime Error   2 = Bad Arguments\n"
+        "  3 = Needs sudo   4 = Lock/Network Blocked   130 = Cancelled (Ctrl+C)\n"
+    )
     parser = argparse.ArgumentParser(
         prog="armath-repo-guard",
-        description="Safe, live-probed EOL Linux APT mirror repair & reversible auto-update guard.",
+        parents=[shared],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Safe, live-probed EOL Linux APT mirror repair & Ubuntu shutdown-update guard.",
+        epilog=epilog,
     )
-    parser.add_argument("--version", action="version", version="armath-repo-guard {}".format(__version__))
+    parser.add_argument("-V", "--version", action="version", version="armath-repo-guard {}".format(__version__))
+    parser.add_argument("--root", default="/", help=argparse.SUPPRESS)
+    parser.add_argument("--backup-dir", default=None, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command")
 
-    def _add_common(p):
+    def _add_root(p):
         p.add_argument("--root", default="/", help="System root directory (default: /).")
         p.add_argument("--backup-dir", default=None, help="Custom backup folder path.")
 
-    p_diag = sub.add_parser("diagnose", help="Read-only inspection of OS, mirrors, locks, and auto-updates.")
-    _add_common(p_diag)
+    p_diag = sub.add_parser("diagnose", parents=[shared], help="Read-only inspection of OS, mirrors, locks, and shutdown updates.")
+    _add_root(p_diag)
     p_diag.add_argument("--disable-dead-ppas", action="store_true", help="Preview disabling HTTP 404 third-party PPAs.")
     p_diag.add_argument("--check-apt-output", action="store_true", help="Also run & classify live `apt-get update` output.")
+    p_diag.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
     p_diag.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_fix = sub.add_parser("fix-repos", help="Backup & repair only verified broken APT mirrors with auto-rollback.")
-    _add_common(p_fix)
-    p_fix.add_argument("--dry-run", action="store_true", help="Show exact changes without writing any file.")
+    p_fix = sub.add_parser("fix-repos", parents=[shared], help="Backup & repair only verified broken APT mirrors with auto-rollback.")
+    _add_root(p_fix)
+    p_fix.add_argument("--dry-run", action="store_true", help="Show exact diff without writing any file.")
     p_fix.add_argument("--disable-dead-ppas", action="store_true", help="Also comment out HTTP 404 third-party PPAs.")
     p_fix.add_argument("--skip-apt-verify", action="store_true", help="Skip post-apply `apt-get update` check.")
     p_fix.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_apply = sub.add_parser("apply", help="Full safe run: backup -> repair verified broken repos -> block Ubuntu auto/shutdown updates -> verify.")
-    _add_common(p_apply)
+    p_apply = sub.add_parser("apply", parents=[shared], help="Full safe run: preview diff -> backup -> fix repos -> block Ubuntu shutdown updates -> verify.")
+    _add_root(p_apply)
     p_apply.add_argument("--dry-run", action="store_true", help="Preview full plan without writing any file.")
     p_apply.add_argument("--disable-dead-ppas", action="store_true", help="Also comment out HTTP 404 third-party PPAs.")
-    p_apply.add_argument("--autoupdate-all-distros", action="store_true", help="Also disable auto-updates on non-Ubuntu systems (Ubuntu-only by default).")
+    p_apply.add_argument("--autoupdate-all-distros", action="store_true", help="Also disable auto-updates on non-Ubuntu systems.")
     p_apply.add_argument("--skip-apt-verify", action="store_true", help="Skip post-apply `apt-get update` check.")
     p_apply.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_auto = sub.add_parser("autoupdate", help="Turn Ubuntu background & shutdown updates off, on, or check status.")
+    p_auto = sub.add_parser("autoupdate", parents=[shared], help="Turn Ubuntu background & shutdown updates off, on, or check status.")
     p_auto.add_argument("mode", choices=["off", "on", "status"])
-    _add_common(p_auto)
+    _add_root(p_auto)
     p_auto.add_argument("--force", action="store_true", help="Allow applying on non-Ubuntu distros.")
     p_auto.add_argument("--dry-run", action="store_true", help="Preview without modifying files or timers.")
+    p_auto.add_argument("--json", action="store_true", help="Emit JSON on stdout (for `status`).")
 
-    p_prot = sub.add_parser("protect", help="Inspect browser versions or optionally freeze/unfreeze packages.")
-    _add_common(p_prot)
+    p_prot = sub.add_parser("protect", parents=[shared], help="Inspect browser versions or optionally freeze/unfreeze packages.")
+    _add_root(p_prot)
     p_prot.add_argument("--hold", nargs="+", default=[], help="Optional package name(s) to freeze via apt-mark hold.")
     p_prot.add_argument("--unhold", nargs="+", default=[], help="Package name(s) to unfreeze via apt-mark unhold.")
 
-    p_rest = sub.add_parser("restore", help="Restore the original baseline (or a named step backup) cleanly.")
+    p_rest = sub.add_parser("restore", parents=[shared], help="Restore original pre-install baseline (or a named step backup).")
     p_rest.add_argument("backup_id", nargs="?", default=None, help="Backup ID (omit to restore original baseline).")
     p_rest.add_argument("--list", action="store_true", help="List available backups.")
-    _add_common(p_rest)
+    p_rest.add_argument("--json", action="store_true", help="Emit JSON on stdout (for `--list`).")
+    _add_root(p_rest)
 
-    p_un = sub.add_parser("uninstall", help="Restore active baseline and remove installed /opt and /usr/local/bin CLI files.")
+    p_un = sub.add_parser("uninstall", parents=[shared], help="Restore active baseline and remove /opt, /usr/local/bin, and completion files.")
     p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived /var/backups/armath-repo-guard folder.")
     p_un.add_argument("--dry-run", action="store_true", help="Preview uninstall without removing anything.")
-    _add_common(p_un)
+    _add_root(p_un)
+
+    p_comp = sub.add_parser("completion", parents=[shared], help="Print shell tab-completion script (e.g. `completion bash`).")
+    p_comp.add_argument("shell", choices=["bash"])
 
     return parser
 
 
-def main(argv=None):
-    # type: (Optional[List[str]]) -> int
+def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
+    # type: (Optional[List[str]], Optional[object], Optional[object], Optional[object], Optional[Callable[[str], str]]) -> int
     parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.command == "diagnose":
-        return _cmd_diagnose(args)
-    if args.command == "fix-repos":
-        return _cmd_apply_or_fix(args, do_repos=True, do_autoupdate_off=False)
-    if args.command == "apply":
-        return _cmd_apply_or_fix(args, do_repos=True, do_autoupdate_off=True)
-    if args.command == "autoupdate":
-        return _cmd_autoupdate(args)
-    if args.command == "protect":
-        return _cmd_protect(args)
-    if args.command == "restore":
-        return _cmd_restore(args)
-    if args.command == "uninstall":
-        return _cmd_uninstall(args)
-    parser.print_help()
-    return 0
+    try:
+        args = parser.parse_args(argv)
+        con = _make_console(args, stdout=stdout, stderr=stderr, stdin=stdin)
+        if args.command == "diagnose":
+            return _cmd_diagnose(args, con)
+        if args.command == "fix-repos":
+            return _cmd_apply_or_fix(args, con, do_repos=True, do_autoupdate_off=False, input_fn=input_fn)
+        if args.command == "apply":
+            return _cmd_apply_or_fix(args, con, do_repos=True, do_autoupdate_off=True, input_fn=input_fn)
+        if args.command == "autoupdate":
+            return _cmd_autoupdate(args, con)
+        if args.command == "protect":
+            return _cmd_protect(args, con)
+        if args.command == "restore":
+            return _cmd_restore(args, con, input_fn=input_fn)
+        if args.command == "uninstall":
+            return _cmd_uninstall(args, con, input_fn=input_fn)
+        if args.command == "completion":
+            con.stdout.write(bash_completion_script())  # type: ignore
+            return EXIT_OK
+        if con.interactive or input_fn is not None:
+            return _run_interactive_menu(args, con, input_fn=input_fn)
+        parser.print_help(con.stdout)  # type: ignore
+        return EXIT_OK
+    except KeyboardInterrupt:
+        err_stream = stderr if stderr is not None else sys.stderr
+        err_stream.write("\nCancelled by user (Ctrl+C). No partial writes left behind.\n")  # type: ignore
+        return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        return EXIT_OK

@@ -237,8 +237,9 @@ def plan_repo_repairs(
     disable_dead_ppas=False,
     candidate_map=None,
     timeout=5.0,
+    on_probe_progress=None,
 ):
-    # type: (List[SourceEntry], SystemProfile, Callable[..., ProbeResult], bool, Optional[Dict[str, str]], float) -> RepairPlan
+    # type: (List[SourceEntry], SystemProfile, Callable[..., ProbeResult], bool, Optional[Dict[str, str]], float, Optional[Callable[[int, int, str], None]]) -> RepairPlan
     """Live-probe every configured APT repo and build a strictly safe, conservative repair plan."""
     plan = RepairPlan()
     ipv4_only = not profile.has_ipv6_default_route
@@ -264,12 +265,20 @@ def plan_repo_repairs(
                 )
             )
 
-    # Probe all unique (uri, suite) pairs once (cached)
-    probe_cache = {}  # type: Dict[Tuple[str, str], ProbeResult]
+    # Probe all unique (uri, suite) pairs once (cached) with live progress callback
+    unique_pairs = []  # type: List[Tuple[str, str]]
     for entry in entries:
         key = (entry.uri, entry.suite)
-        if key not in probe_cache:
-            probe_cache[key] = probe_fn(entry.uri, entry.suite, timeout=timeout, ipv4_only=ipv4_only)
+        if key not in unique_pairs:
+            unique_pairs.append(key)
+
+    probe_cache = {}  # type: Dict[Tuple[str, str], ProbeResult]
+    total_pairs = len(unique_pairs)
+    for idx, key in enumerate(unique_pairs, 1):
+        uri, suite = key
+        if on_probe_progress is not None:
+            on_probe_progress(idx, total_pairs, "Probing {} ({})...".format(uri, suite))
+        probe_cache[key] = probe_fn(uri, suite, timeout=timeout, ipv4_only=ipv4_only)
 
     # Offline safety check: if NO repo got ANY HTTP status back, machine has no internet!
     any_http_reply = any(

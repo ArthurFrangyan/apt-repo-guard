@@ -17,6 +17,11 @@ cp -a "$SCRIPT_DIR/src" "$INSTALL_DIR/src"
 chmod 755 "$INSTALL_DIR/armath-repo-guard"
 ln -sf "$INSTALL_DIR/armath-repo-guard" "$BIN_LINK"
 
+if [ -d /etc/bash_completion.d ]; then
+  "$BIN_LINK" completion bash > /etc/bash_completion.d/armath-repo-guard
+  chmod 644 /etc/bash_completion.d/armath-repo-guard
+fi
+
 echo "Installed armath-repo-guard ($(cat "$INSTALL_DIR/VERSION")) to $BIN_LINK"
-echo "Start safely with read-only diagnostics:"
-echo "  sudo armath-repo-guard diagnose"
+echo "Interactive menu: sudo armath-repo-guard"
+echo "Read-only check : sudo armath-repo-guard diagnose --check-apt-output"
