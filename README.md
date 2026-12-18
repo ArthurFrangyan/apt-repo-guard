@@ -1,0 +1,54 @@
+# Armath Repo Guard (`armath-repo-guard`)
+
+Standalone Linux utility for **Ubuntu** (`18.04 bionic` and newer/older releases) and **Raspberry Pi / Raspbian / Debian** (`10 buster` and newer/older releases).
+
+- **Zero dependencies & zero `PYTHONPATH`:** Uses only Python 3.6+ standard library (`Ubuntu 18.04` ships Python `3.6.9`; `Raspbian 10` ships Python `3.7.3`) — works even when `apt` is currently broken!
+- **Never guesses:** Probes every repository URL live over HTTP/HTTPS before touching a single line, and refuses to modify anything if the computer is offline.
+- **High-safety transactional rollback:** Creates a SHA-256 verified backup before making changes, runs `apt-get update` afterward to confirm health, and **automatically rolls back** if verification fails.
+- **Turns off background auto-updates cleanly:** Stops `unattended-upgrades` / `apt-daily` lock storms and Ubuntu upgrade popups, never runs `apt upgrade`, and leaves existing browsers (`Chromium 78` / `Google Chrome 77`) untouched.
+
+---
+
+## Quick Usage on Ubuntu PC (`armath-pc`) or Raspberry Pi (`armathpi`)
+
+### 1. Copy the folder to the Linux computer (from Windows PowerShell or USB)
+```powershell
+scp -r apps\armath-repo-guard armath@192.168.1.52:~/
+scp -r apps\armath-repo-guard pi@192.168.1.100:~/
+```
+
+### 2. Inspect safely first (100% read-only — modifies ZERO files!)
+```bash
+cd ~/armath-repo-guard
+chmod +x armath-repo-guard install.sh
+sudo ./armath-repo-guard diagnose --check-apt-output
+```
+
+### 3. Apply verified fixes + turn off auto-updates (with automatic backup & rollback)
+```bash
+sudo ./armath-repo-guard apply
+```
+
+### 4. Optional: Install system-wide command (`armath-repo-guard`)
+```bash
+sudo ./install.sh
+```
+
+### 5. Undo anytime in 1 command
+```bash
+sudo ./armath-repo-guard restore --list
+sudo ./armath-repo-guard restore
+```
+
+---
+
+## Subcommands Summary
+
+| Command | What It Does | Modifies Files? |
+|---|---|---|
+| `diagnose [--check-apt-output]` | Shows OS, arch, foreign archs, clock sanity, dpkg locks, live HTTP probe of every repo line, and plain-English explanation of `apt-get update` messages | **No** (read-only) |
+| `apply [--dry-run] [--disable-dead-ppas]` | Backs up `/etc/apt/`, fixes only verified broken mirrors, removes unused bogus `armv7l` arch (or pins `[arch=armhf]`), tunes IPv4/timeouts, disables auto-updates, verifies `apt-get update` (auto-rolls back on error) | Yes (unless `--dry-run`) |
+| `fix-repos [--dry-run]` | Same safe mirror repair & verification without changing auto-update settings | Yes (unless `--dry-run`) |
+| `autoupdate {off\|on\|status}` | Turns background auto-updates off, back on, or shows status | Only for `off`/`on` |
+| `protect [--hold PKG ...]` | Prints installed browser versions; optionally freezes (`apt-mark hold`) specific packages (**OFF by default**) | Only if `--hold`/`--unhold` passed |
+| `restore [--list\|BACKUP_ID]` | Restores exact SHA-256 verified files and systemd timer states from backup | Yes |

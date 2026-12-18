@@ -1,0 +1,2 @@
+# Keep pure Unix LF line endings so scp/USB copies from Windows run cleanly on Linux/Raspberry Pi
+* text=auto eol=lf
