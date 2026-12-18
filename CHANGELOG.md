@@ -4,6 +4,16 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-18
+
+### Changed
+- **Ubuntu-Only Auto-Update Default:** `apply` and `autoupdate off` now disable auto-updates **only on Ubuntu** by default (leaving Raspbian/Debian untouched unless `--autoupdate-all-distros` / `--force` is explicitly passed).
+- **Complete Ubuntu Shutdown-Update Loop & Hang Elimination (`autoupdate.py`):**
+  - Adds `Unattended-Upgrade::InstallOnShutdown "false";` alongside `APT::Periodic::* "0";`.
+  - Clears stuck PackageKit offline shutdown triggers (`/system-update`, `/var/lib/PackageKit/prepared-update`, `offline-update-action`) that repeatedly attempt and fail updates on shutdown.
+  - Blocks GNOME's *"Install pending software updates"* shutdown checkbox via Polkit `.pkla` (Ubuntu 18.04–22.04 Polkit `0.105`) AND `.rules` (Ubuntu 24.04+ Polkit `123+`), masks `packagekit-offline-update.service`, and disables GNOME Software background update staging via system-wide `dconf` (`download-updates=false`).
+  - Fully backed up and reversible via `restore` and `autoupdate on`.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

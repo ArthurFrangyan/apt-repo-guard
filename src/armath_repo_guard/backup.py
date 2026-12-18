@@ -62,6 +62,10 @@ class BackupManager(object):
             os.path.join("etc", "apt", "apt.conf.d", "99-armath-no-autoupdate"),
             os.path.join("etc", "apt", "apt.conf.d", "99-armath-apt-tuning"),
             os.path.join("etc", "update-manager", "release-upgrades"),
+            os.path.join("etc", "polkit-1", "localauthority", "50-local.d", "99-armath-disable-offline-update.pkla"),
+            os.path.join("etc", "polkit-1", "rules.d", "99-armath-disable-offline-update.rules"),
+            os.path.join("etc", "dconf", "profile", "user"),
+            os.path.join("etc", "dconf", "db", "local.d", "99-armath-no-autoupdate"),
             os.path.join("var", "lib", "dpkg", "arch"),
         ):
             candidate = os.path.join(self.root_dir, rel)

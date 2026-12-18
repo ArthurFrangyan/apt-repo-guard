@@ -83,8 +83,10 @@ def _print_plan_summary(profile, plan, auto_state, locks):
     print("APT Locks  : {}".format(
         ", ".join("{} ({})".format(p, h) for p, h in locks) if locks else "none (clear)"
     ))
-    print("Auto-Update: 99-armath-no-autoupdate={}, release-upgrades Prompt={}".format(
+    print("Auto-Update: 99-armath-no-autoupdate={}, shutdown-block={}, staged-shutdown-update={}, Prompt={}".format(
         "present (OFF)" if auto_state.get("no_autoupdate_conf_exists") else "absent",
+        "ON" if auto_state.get("polkit_shutdown_block_active") else "off",
+        "YES (stuck!)" if auto_state.get("staged_offline_update") else "no",
         auto_state.get("release_upgrades_prompt") or "n/a",
     ))
     print("")
@@ -116,11 +118,12 @@ def execute_apply(
     timeout=5.0,
     do_repos=True,
     do_autoupdate_off=True,
+    force_autoupdate=False,
     probe_fn=probe_apt_repo,
     candidate_map=None,
     apt_verify_fn=run_apt_update_verify,
 ):
-    # type: (str, Optional[str], bool, bool, bool, float, bool, bool, Callable[..., ProbeResult], Optional[Dict[str, str]], Callable[[], Tuple[int, str]]) -> Dict[str, object]
+    # type: (str, Optional[str], bool, bool, bool, float, bool, bool, bool, Callable[..., ProbeResult], Optional[Dict[str, str]], Callable[[], Tuple[int, str]]) -> Dict[str, object]
     """Transactional apply with pre-change SHA-256 backup and automatic rollback on verify failure."""
     profile = detect_system_profile(root_dir=root_dir)
     auto_state = inspect_autoupdate_state(root_dir=root_dir)
@@ -191,9 +194,16 @@ def execute_apply(
                     notes.append("Skipped removing foreign arch '{}': {}".format(arch, proc.stderr.strip()))
 
     if do_autoupdate_off:
-        auto_notes, auto_created = set_autoupdate_off(root_dir=root_dir, dry_run=False)
-        notes.extend(auto_notes)
-        created_files.extend(auto_created)
+        if profile.distro_id == "ubuntu" or force_autoupdate:
+            auto_notes, auto_created = set_autoupdate_off(root_dir=root_dir, dry_run=False)
+            notes.extend(auto_notes)
+            created_files.extend(auto_created)
+        else:
+            notes.append(
+                "Skipped auto-update/shutdown-update block on '{}' (Ubuntu-only by default; pass --autoupdate-all-distros or `autoupdate off --force` to override).".format(
+                    profile.distro_id
+                )
+            )
 
     bm.record_post_state(backup_id, created_files=created_files, removed_foreign_archs=removed_arches)
 
@@ -289,6 +299,7 @@ def _cmd_apply_or_fix(args, do_repos, do_autoupdate_off):
         timeout=getattr(args, "timeout", 5.0),
         do_repos=do_repos,
         do_autoupdate_off=do_autoupdate_off,
+        force_autoupdate=getattr(args, "autoupdate_all_distros", False) or getattr(args, "force", False),
     )
     if res.get("dry_run"):
         _print_plan_summary(res["profile"], res["plan"], res["auto_state"], res["locks"])
@@ -316,12 +327,15 @@ def _cmd_autoupdate(args):
     # type: (argparse.Namespace) -> int
     if args.mode == "status":
         state = inspect_autoupdate_state(root_dir=args.root)
-        print("99-armath-no-autoupdate : {}".format("OFF (active)" if state["no_autoupdate_conf_exists"] else "absent"))
-        print("release-upgrades Prompt : {}".format(state["release_upgrades_prompt"] or "n/a"))
+        print("99-armath-no-autoupdate  : {}".format("OFF (active)" if state["no_autoupdate_conf_exists"] else "absent"))
+        print("Polkit shutdown blocker  : {}".format("active (blocked)" if state["polkit_shutdown_block_active"] else "absent"))
+        print("GNOME dconf blocker      : {}".format("active (no download)" if state["dconf_no_autoupdate_exists"] else "absent"))
+        print("Staged shutdown update   : {}".format("YES (stuck markers found!)" if state["staged_offline_update"] else "none"))
+        print("release-upgrades Prompt  : {}".format(state["release_upgrades_prompt"] or "n/a"))
         units = state.get("systemd_units", {})
         if isinstance(units, dict) and units:
             for unit, st in sorted(units.items()):
-                print("  {:<30s}: {}".format(unit, st))
+                print("  {:<32s}: {}".format(unit, st))
         return 0
 
     err = _require_root_if_live(args.root, args.dry_run)
@@ -330,6 +344,10 @@ def _cmd_autoupdate(args):
         return 1
 
     if args.mode == "off":
+        profile = detect_system_profile(root_dir=args.root)
+        if profile.distro_id != "ubuntu" and not args.force:
+            print("No changes made: auto-update & shutdown-update blocking is Ubuntu-only by default (detected '{}'). Pass `--force` to apply on non-Ubuntu.".format(profile.distro_id))
+            return 0
         return _cmd_apply_or_fix(args, do_repos=False, do_autoupdate_off=True)
 
     notes = set_autoupdate_on(root_dir=args.root, dry_run=args.dry_run)
@@ -435,16 +453,18 @@ def build_parser():
     p_fix.add_argument("--skip-apt-verify", action="store_true", help="Skip post-apply `apt-get update` check.")
     p_fix.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_apply = sub.add_parser("apply", help="Full safe run: backup -> repair verified broken repos -> autoupdate off -> verify.")
+    p_apply = sub.add_parser("apply", help="Full safe run: backup -> repair verified broken repos -> block Ubuntu auto/shutdown updates -> verify.")
     _add_common(p_apply)
     p_apply.add_argument("--dry-run", action="store_true", help="Preview full plan without writing any file.")
     p_apply.add_argument("--disable-dead-ppas", action="store_true", help="Also comment out HTTP 404 third-party PPAs.")
+    p_apply.add_argument("--autoupdate-all-distros", action="store_true", help="Also disable auto-updates on non-Ubuntu systems (Ubuntu-only by default).")
     p_apply.add_argument("--skip-apt-verify", action="store_true", help="Skip post-apply `apt-get update` check.")
     p_apply.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_auto = sub.add_parser("autoupdate", help="Turn background auto-updates off, on, or check status.")
+    p_auto = sub.add_parser("autoupdate", help="Turn Ubuntu background & shutdown updates off, on, or check status.")
     p_auto.add_argument("mode", choices=["off", "on", "status"])
     _add_common(p_auto)
+    p_auto.add_argument("--force", action="store_true", help="Allow applying on non-Ubuntu distros.")
     p_auto.add_argument("--dry-run", action="store_true", help="Preview without modifying files or timers.")
 
     p_prot = sub.add_parser("protect", help="Inspect browser versions or optionally freeze/unfreeze packages.")
