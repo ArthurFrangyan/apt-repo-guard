@@ -46,17 +46,27 @@ def _is_lock_held(lock_path):
     if os.name != "posix" or not os.path.exists(lock_path):
         return False
     try:
+        import errno
         import fcntl
     except ImportError:
         return False
     fd = None
     try:
-        fd = os.open(lock_path, os.O_RDWR)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return False
-    except OSError:
-        return True
+        try:
+            fd = os.open(lock_path, os.O_RDWR)
+        except OSError as open_exc:
+            if open_exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                # Non-root read-only diagnose cannot open root-owned dpkg lock files for write.
+                return False
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return False
+        except OSError as lock_exc:
+            if lock_exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                return True
+            return False
     finally:
         if fd is not None:
             try:

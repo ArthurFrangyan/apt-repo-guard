@@ -250,7 +250,7 @@ _armath_repo_guard_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local cmds="diagnose apply fix-repos autoupdate protect restore uninstall completion"
+    local cmds="diagnose apply fix-repos autoupdate protect restore uninstall install-cli completion"
     local global_opts="--help --version --color --no-color --quiet --verbose --yes"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
@@ -283,6 +283,9 @@ _armath_repo_guard_completions() {
             ;;
         uninstall)
             COMPREPLY=( $(compgen -W "--purge-backups --dry-run --yes --root --backup-dir $global_opts" -- "$cur") )
+            ;;
+        install-cli)
+            COMPREPLY=( $(compgen -W "--dry-run --yes $global_opts" -- "$cur") )
             ;;
         completion)
             COMPREPLY=( $(compgen -W "bash" -- "$cur") )

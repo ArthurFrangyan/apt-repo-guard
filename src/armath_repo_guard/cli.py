@@ -8,7 +8,7 @@ import subprocess
 import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import __version__
+from . import BUNDLE_PATH, __version__
 from .autoupdate import (
     autoupdate_needs_changes,
     inspect_autoupdate_state,
@@ -19,6 +19,7 @@ from .backup import BASELINE_ID, BackupManager
 from .distro import SystemProfile, detect_system_profile
 from .locks import inspect_apt_locks, wait_for_apt_locks
 from .probe import ProbeResult, probe_apt_repo
+from .selfinstall import install_single_file
 from .sources import (
     RepairPlan,
     apply_source_plan,
@@ -34,6 +35,7 @@ from .tui import (
     EXIT_OK,
     EXIT_PERMISSION,
     EXIT_PREFLIGHT,
+    EXIT_USAGE,
     Console,
     bash_completion_script,
 )
@@ -720,6 +722,90 @@ def _cmd_uninstall(args, con, input_fn=None):
     return EXIT_OK
 
 
+def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]], Optional[str]) -> int
+    bundle = bundle_path or BUNDLE_PATH
+    if not bundle:
+        con.error_box(
+            "`install-cli` works from the single-file release only.",
+            "You are running from the source tree, so there is no single file to install yet.",
+            "sudo ./install.sh   (builds the single file and installs it)",
+        )
+        return EXIT_USAGE
+
+    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="bash {} install-cli".format(os.path.basename(str(bundle))))
+    if perm_err:
+        con.error_box(perm_err[0], "Installing writes /usr/local/bin/armath-repo-guard and /etc/bash_completion.d/.", perm_err[2])
+        return EXIT_PERMISSION
+
+    preview = install_single_file(
+        "armath-repo-guard", "armath_repo_guard", str(bundle), bash_completion_script(), root_dir=args.root, dry_run=True
+    )
+    if not preview.get("ok"):
+        con.error_box(str(preview.get("error")), fix="Copy the original armath-repo-guard-v*.sh release file again.")
+        return EXIT_ERROR
+
+    con.banner(
+        "Armath Repo Guard v{} — Install System Command".format(__version__),
+        "Copies this single file to /usr/local/bin so you can type `armath-repo-guard` anywhere.",
+    )
+    current = "not installed"
+    if preview["old_layout"] == "single-file":
+        current = "v{} (single file)".format(preview["old_version"])
+    elif preview["old_layout"] == "legacy":
+        current = "v{} (old /opt layout — will be migrated)".format(preview["old_version"] or "?")
+    elif preview["old_layout"] == "foreign":
+        current = "unknown file (will be replaced)"
+    con.kv_table(
+        [
+            ("Source file", str(bundle)),
+            ("Target", str(preview["target"])),
+            ("Currently installed", current),
+            ("This release", "v{} (build {})".format(preview["new_version"], preview["build"])),
+            ("Action", str(preview["action"])),
+        ]
+    )
+
+    if preview["action"] == "downgraded" and not args.dry_run:
+        if not getattr(args, "yes", False) and input_fn is None and not con.interactive:
+            con.error_box(
+                "Refusing to downgrade v{} -> v{} without confirmation.".format(preview["old_version"], preview["new_version"]),
+                "The installed command is newer than this file and no terminal is available to ask.",
+                "Re-run with --yes if you really want the older version.",
+            )
+            return EXIT_ERROR
+        if not con.confirm(
+            "\nThe installed v{} is NEWER than this v{}. Downgrade anyway?".format(preview["old_version"], preview["new_version"]),
+            default_yes=False,
+            assume_yes=getattr(args, "yes", False),
+            input_fn=input_fn,
+        ):
+            con.write_out("{} Cancelled — kept the newer installed version.".format(con.badge("SKIP", "CANCELLED")))
+            return EXIT_OK
+
+    if args.dry_run:
+        for note in preview.get("notes", []):
+            con.write_out("  {} {}".format(con.badge("INFO", "PLAN"), note))
+        con.write_out("\n{} Dry-run complete — zero files were modified.".format(con.badge("INFO", "DRY-RUN")))
+        return EXIT_OK
+
+    res = install_single_file(
+        "armath-repo-guard", "armath_repo_guard", str(bundle), bash_completion_script(), root_dir=args.root, dry_run=False
+    )
+    con.write_out("")
+    if res["action"] == "unchanged":
+        con.write_out("  {} {} is already this exact build.".format(con.badge("OK", "UP-TO-DATE"), res["target"]))
+    else:
+        con.write_out("  {} {} {}".format(con.badge("OK", str(res["action"]).upper()), res["target"], "(0755)"))
+    for path in res.get("removed", []):
+        con.write_out("  {} Removed legacy {}".format(con.badge("OK", "CLEANED"), path))
+    for note in res.get("notes", []):
+        con.write_out("  {} {}".format(con.badge("OK", "DONE"), note))
+    con.write_out("\nNext: sudo armath-repo-guard            (interactive menu)")
+    con.write_out("      sudo armath-repo-guard diagnose   (read-only check)")
+    return EXIT_OK
+
+
 def _run_interactive_menu(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
     profile = detect_system_profile(root_dir=args.root)
@@ -738,7 +824,12 @@ def _run_interactive_menu(args, con, input_fn=None):
             ("3", "Check Ubuntu auto-update & shutdown-update status"),
             ("4", "List & restore original pre-install backup"),
             ("5", "Print Bash tab-completion setup"),
-        ],
+        ]
+        + (
+            [("6", "Install this single file as the `armath-repo-guard` system command")]
+            if _bundle_not_installed(args.root)
+            else []
+        ),
         input_fn=input_fn,
     )
     extra = []
@@ -763,7 +854,17 @@ def _run_interactive_menu(args, con, input_fn=None):
     if choice == "5":
         con.stdout.write(bash_completion_script())  # type: ignore
         return EXIT_OK
+    if choice == "6":
+        return main(["install-cli", "--root", args.root] + extra)
     return EXIT_OK
+
+
+def _bundle_not_installed(root_dir):
+    # type: (str) -> bool
+    if not BUNDLE_PATH:
+        return False
+    target = os.path.join(root_dir, "usr", "local", "bin", "armath-repo-guard")
+    return os.path.realpath(str(BUNDLE_PATH)) != os.path.realpath(target)
 
 
 def build_parser():
@@ -782,7 +883,8 @@ def build_parser():
         "  sudo armath-repo-guard apply                    Preview diff, confirm [Y/n], apply & verify\n"
         "  sudo armath-repo-guard apply -y                 Non-interactive apply (auto-rolls back on error)\n"
         "  sudo armath-repo-guard diagnose --json          Machine-readable JSON output\n"
-        "  sudo armath-repo-guard restore                  Restore original pre-install baseline\n\n"
+        "  sudo armath-repo-guard restore                  Restore original pre-install baseline\n"
+        "  sudo bash armath-repo-guard-v*.sh install-cli   Install the single-file release as a command\n\n"
         "Exit Codes:\n"
         "  0 = Success   1 = Verification/Runtime Error   2 = Bad Arguments\n"
         "  3 = Needs sudo   4 = Lock/Network Blocked   130 = Cancelled (Ctrl+C)\n"
@@ -843,7 +945,11 @@ def build_parser():
     p_rest.add_argument("--json", action="store_true", help="Emit JSON on stdout (for `--list`).")
     _add_root(p_rest)
 
-    p_un = sub.add_parser("uninstall", parents=[shared], help="Restore active baseline and remove /opt, /usr/local/bin, and completion files.")
+    p_inst = sub.add_parser("install-cli", parents=[shared], help="Install this single-file release as the `armath-repo-guard` system command.")
+    p_inst.add_argument("--dry-run", action="store_true", help="Show what would be installed without writing anything.")
+    p_inst.add_argument("--root", default="/", help=argparse.SUPPRESS)
+
+    p_un = sub.add_parser("uninstall", parents=[shared], help="Restore active baseline and remove the installed command and completion files.")
     p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived /var/backups/armath-repo-guard folder.")
     p_un.add_argument("--dry-run", action="store_true", help="Preview uninstall without removing anything.")
     _add_root(p_un)
@@ -877,6 +983,8 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
         if args.command == "completion":
             con.stdout.write(bash_completion_script())  # type: ignore
             return EXIT_OK
+        if args.command == "install-cli":
+            return _cmd_install_cli(args, con, input_fn=input_fn)
         if con.interactive or input_fn is not None:
             return _run_interactive_menu(args, con, input_fn=input_fn)
         parser.print_help(con.stdout)  # type: ignore

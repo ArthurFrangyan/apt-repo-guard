@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
+# Install armath-repo-guard from the source tree.
+# Builds the single-file release (scripts/build.py) and installs that ONE file as
+# /usr/local/bin/armath-repo-guard (+ bash completion). Re-running is safe; the old
+# /opt/armath-repo-guard layout from v0.1/v0.2 is migrated automatically.
 set -euo pipefail
 
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
   echo "Please run with sudo: sudo ./install.sh" >&2
   exit 1
 fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INSTALL_DIR="/opt/armath-repo-guard"
-BIN_LINK="/usr/local/bin/armath-repo-guard"
-
-mkdir -p "$INSTALL_DIR"
-rm -rf "$INSTALL_DIR/src"
-cp -a "$SCRIPT_DIR/VERSION" "$SCRIPT_DIR/armath-repo-guard" "$SCRIPT_DIR/README.md" "$SCRIPT_DIR/CHANGELOG.md" "$INSTALL_DIR/"
-cp -a "$SCRIPT_DIR/src" "$INSTALL_DIR/src"
-chmod 755 "$INSTALL_DIR/armath-repo-guard"
-ln -sf "$INSTALL_DIR/armath-repo-guard" "$BIN_LINK"
-
-if [ -d /etc/bash_completion.d ]; then
-  "$BIN_LINK" completion bash > /etc/bash_completion.d/armath-repo-guard
-  chmod 644 /etc/bash_completion.d/armath-repo-guard
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "ERROR: python3 is required (Ubuntu 18.04 / Raspbian 10 ship it by default)." >&2
+  exit 1
 fi
 
-echo "Installed armath-repo-guard ($(cat "$INSTALL_DIR/VERSION")) to $BIN_LINK"
-echo "Interactive menu: sudo armath-repo-guard"
-echo "Read-only check : sudo armath-repo-guard diagnose --check-apt-output"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION="$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+python3 -B "$SCRIPT_DIR/scripts/build.py" --out-dir "$WORK_DIR" --quiet
+python3 -B "$WORK_DIR/v$VERSION/armath-repo-guard-v$VERSION.sh" install-cli --yes "$@"

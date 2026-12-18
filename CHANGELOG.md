@@ -4,6 +4,19 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-19
+
+### Added
+- **Single-File Release Distribution (`scripts/build.py`, `selfinstall.py`, `cli.py`, `install.sh`):**
+  - Added pure Python 3.6+ stdlib build script (`python3 scripts/build.py`) that compiles the modular `src/armath_repo_guard/` tree into **ONE** versioned, reproducible, pure-ASCII, pure-LF file: `dist/v<VERSION>/armath-repo-guard-v<VERSION>.sh` (~48 KB).
+  - Polyglot `sh`/`bash`/`python3`/`./` header works directly from FAT32/exFAT USB drives without `chmod +x`, tolerates Windows CRLF damage, verifies its embedded zlib payload with SHA-256 before executing, and imports all modules straight from memory via a PEP 451 `sys.meta_path` loader (zero temp files, zero SD-card writes, zero `__pycache__`).
+  - Added `install-cli [--dry-run] [--yes]` subcommand (and interactive menu option when running from an uninstalled bundle) to install that single file atomically to `/usr/local/bin/armath-repo-guard` + `/etc/bash_completion.d/armath-repo-guard`, automatically migrate legacy `/opt/armath-repo-guard` installs, skip no-op reinstalls (`UP-TO-DATE`), and guard against accidental downgrades.
+  - Updated `install.sh` to build the single-file release and install it via `install-cli`, so there is only one installed layout (`/usr/local/bin/armath-repo-guard`, zero `/opt` folder needed).
+  - Added `tests/test_single_file_release.py` verifying reproducible builds, in-memory execution, CRLF resilience, SHA-256 tamper rejection, legacy migration, downgrade protection, and zero-leftover self-uninstall.
+
+### Fixed
+- **Non-Root `diagnose` APT Lock False Positive (`locks.py`):** Distinguished `EACCES`/`EPERM` on `os.open()` from real `flock` contention (`EAGAIN`/`EWOULDBLOCK`) so running read-only `diagnose` without `sudo` no longer falsely reports all 4 dpkg/APT lock files as `BUSY`.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

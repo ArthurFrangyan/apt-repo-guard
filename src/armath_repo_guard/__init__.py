@@ -2,9 +2,16 @@
 
 import os
 
+# Injected by the single-file release loader (scripts/build.py); None when running from source.
+BUNDLE_PATH = globals().get("__bundle_path__")  # type: ignore
+BUNDLE_BUILD = globals().get("__bundle_build__")  # type: ignore
+
 
 def _read_version():
     # type: () -> str
+    bundled = globals().get("__bundle_version__")
+    if bundled:
+        return str(bundled)
     here = os.path.dirname(os.path.realpath(__file__))
     candidates = [
         os.path.join(here, "..", "..", "VERSION"),
@@ -16,7 +23,7 @@ def _read_version():
                 ver = fh.read().strip()
                 if ver:
                     return ver
-    return "0.1.0"
+    return "0.0.0"
 
 
 __version__ = _read_version()

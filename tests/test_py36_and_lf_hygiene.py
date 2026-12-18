@@ -11,7 +11,7 @@ class TestPy36AndLFHygiene(unittest.TestCase):
     def test_zero_crlf_bytes_in_repository(self):
         offenders = []
         for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
-            dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__", ".venv")]
+            dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__", ".venv", "dist")]
             for fname in filenames:
                 if fname.endswith(".pyc"):
                     continue
@@ -23,7 +23,7 @@ class TestPy36AndLFHygiene(unittest.TestCase):
         self.assertEqual(offenders, [], "Files contain Windows CR/CRLF bytes: {}".format(offenders))
 
     def test_python_36_ast_and_stdlib_compatibility(self):
-        py_files = [os.path.join(REPO_ROOT, "armath-repo-guard")]
+        py_files = [os.path.join(REPO_ROOT, "armath-repo-guard"), os.path.join(REPO_ROOT, "scripts", "build.py")]
         for dirpath, dirnames, filenames in os.walk(os.path.join(REPO_ROOT, "src")):
             dirnames[:] = [d for d in dirnames if d != "__pycache__"]
             for fname in filenames:

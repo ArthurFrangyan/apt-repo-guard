@@ -6,5 +6,8 @@ venv/
 .pytest_cache/
 *.tmp
 *.bak
+*.partial
 .DS_Store
 Thumbs.db
+# Single-file release builds (python3 scripts/build.py)
+dist/
