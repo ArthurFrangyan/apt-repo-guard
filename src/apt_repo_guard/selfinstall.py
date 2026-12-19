@@ -5,7 +5,7 @@ import re
 import shutil
 from typing import Dict, List, Optional, Tuple
 
-BUNDLE_MARKER = "ARMATH-SINGLE-FILE-BUNDLE"
+BUNDLE_MARKER = "SINGLE-FILE-BUNDLE"
 _HEADER_RE = re.compile(BUNDLE_MARKER + r" app=(\S+) version=(\S+) build=(\S+)")
 
 
@@ -68,7 +68,7 @@ def inspect_installed(app_name, package, root_dir="/"):
 def _atomic_write_bytes(path, data, mode):
     # type: (str, bytes, int) -> None
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".armath-new"
+    tmp = path + ".apt-repo-guard-new"
     with open(tmp, "wb") as fh:
         fh.write(data)
         fh.flush()

@@ -13,16 +13,16 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-_spec = importlib.util.spec_from_file_location("armath_repo_guard_build_script", os.path.join(REPO_ROOT, "scripts", "build.py"))
+_spec = importlib.util.spec_from_file_location("apt_repo_guard_build_script", os.path.join(REPO_ROOT, "scripts", "build.py"))
 build_script = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_script)  # type: ignore
 
-from armath_repo_guard.cli import main  # noqa: E402
-from armath_repo_guard.i18n import DEFAULT_LANG, STRINGS, SUPPORTED_LANGS, load_saved_lang, save_lang  # noqa: E402
-from armath_repo_guard.tui import EXIT_USAGE  # noqa: E402
+from apt_repo_guard.cli import main  # noqa: E402
+from apt_repo_guard.i18n import DEFAULT_LANG, STRINGS, SUPPORTED_LANGS, load_saved_lang, save_lang  # noqa: E402
+from apt_repo_guard.tui import EXIT_USAGE  # noqa: E402
 
-APP = "armath-repo-guard"
-DESKTOP_PREFIX = "Armath-Repo-Guard"
+APP = "apt-repo-guard"
+DESKTOP_PREFIX = "APT-Repo-Guard"
 with open(os.path.join(REPO_ROOT, "VERSION"), "r", encoding="utf-8") as _fh:
     VERSION = _fh.read().strip()
 
@@ -61,7 +61,7 @@ class TestSingleFileRelease(unittest.TestCase):
         raw.decode("ascii")
         self.assertNotIn(b"\r", raw)
         self.assertTrue(raw.startswith(b"#!/usr/bin/env python3\n''''command -v python3"))
-        self.assertIn("ARMATH-SINGLE-FILE-BUNDLE app={} version={} build={}+test".format(APP, VERSION, VERSION).encode("ascii"), raw[:4096])
+        self.assertIn("SINGLE-FILE-BUNDLE app={} version={} build={}+test".format(APP, VERSION, VERSION).encode("ascii"), raw[:4096])
 
         # Verify single-file .desktop GUI bundle (INI-valid byte 0, EN/RU/HY, self-test passes)
         desk_path = os.path.join(out_dir, "{}-v{}.desktop".format(DESKTOP_PREFIX, VERSION))
@@ -116,7 +116,7 @@ class TestSingleFileRelease(unittest.TestCase):
     def test_install_cli_migrates_legacy_layout_is_idempotent_and_uninstalls_cleanly(self):
         with tempfile.TemporaryDirectory() as root:
             legacy = os.path.join(root, "opt", APP)
-            os.makedirs(os.path.join(legacy, "src", "armath_repo_guard"))
+            os.makedirs(os.path.join(legacy, "src", "apt_repo_guard"))
             with open(os.path.join(legacy, "VERSION"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("0.2.0\n")
             target = os.path.join(root, "usr", "local", "bin", APP)
@@ -161,7 +161,7 @@ class TestSingleFileRelease(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             target = os.path.join(root, "usr", "local", "bin", APP)
             os.makedirs(os.path.dirname(target))
-            newer = "#!/usr/bin/env python3\n# ARMATH-SINGLE-FILE-BUNDLE app={} version=9.9.9 build=9.9.9+x\n".format(APP)
+            newer = "#!/usr/bin/env python3\n# SINGLE-FILE-BUNDLE app={} version=9.9.9 build=9.9.9+x\n".format(APP)
             with open(target, "w", encoding="ascii", newline="\n") as fh:
                 fh.write(newer)
             rc, _, err = _run([self.bundle, "--no-color", "install-cli", "--root", root])

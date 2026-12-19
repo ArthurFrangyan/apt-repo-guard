@@ -341,7 +341,7 @@ def plan_repo_repairs(
         # 2. Retired Canonical Partner repo (`archive.canonical.com`) -> disable ONLY if internet & primary mirror verified OK
         if entry.category == "canonical_partner":
             if any_primary_ok:
-                commented = "# [armath-repo-guard: disabled retired unreachable Canonical Partner repo] " + entry.raw_line
+                commented = "# [apt-repo-guard: disabled retired unreachable Canonical Partner repo] " + entry.raw_line
                 plan.actions.append(
                     RepoAction(
                         entry=entry,
@@ -408,7 +408,7 @@ def plan_repo_repairs(
 
         # 4. Third-party PPAs / external repos -> never disable silently unless explicitly requested!
         if entry.category == "third_party" and old_res.status == "http_404" and disable_dead_ppas and any_primary_ok:
-            commented = "# [armath-repo-guard: disabled HTTP 404 third-party repo] " + entry.raw_line
+            commented = "# [apt-repo-guard: disabled HTTP 404 third-party repo] " + entry.raw_line
             plan.actions.append(
                 RepoAction(
                     entry=entry,
@@ -456,7 +456,7 @@ def apply_source_plan(plan):
                 new_lines.append(line_map[idx].rstrip("\r\n") + "\n")
             else:
                 new_lines.append(line.rstrip("\r\n") + "\n")
-        tmp_path = path + ".armath-tmp"
+        tmp_path = path + ".apt-repo-guard-tmp"
         with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
             fh.writelines(new_lines)
         os.replace(tmp_path, path)
@@ -467,7 +467,7 @@ def apply_source_plan(plan):
 def build_apt_tuning_text(plan):
     # type: (RepairPlan) -> str
     lines = [
-        "// Managed by armath-repo-guard — safe APT timeouts and network defaults",
+        "// Managed by apt-repo-guard — safe APT timeouts and network defaults",
         'Acquire::http::Timeout "10";',
         'Acquire::https::Timeout "10";',
         'Acquire::Retries "1";',
@@ -481,7 +481,7 @@ def build_apt_tuning_text(plan):
 
 def apt_tuning_needs_changes(plan, root_dir="/"):
     # type: (RepairPlan, str) -> bool
-    conf_path = os.path.join(root_dir, "etc", "apt", "apt.conf.d", "99-armath-apt-tuning")
+    conf_path = os.path.join(root_dir, "etc", "apt", "apt.conf.d", "99-apt-repo-guard-tuning")
     expected = build_apt_tuning_text(plan)
     if not os.path.isfile(conf_path):
         return True
@@ -494,8 +494,8 @@ def write_apt_tuning_config(plan, root_dir="/"):
     """Write conservative APT timeout / IPv4 / Valid-Until drop-in config."""
     conf_dir = os.path.join(root_dir, "etc", "apt", "apt.conf.d")
     os.makedirs(conf_dir, exist_ok=True)
-    conf_path = os.path.join(conf_dir, "99-armath-apt-tuning")
-    tmp_path = conf_path + ".armath-tmp"
+    conf_path = os.path.join(conf_dir, "99-apt-repo-guard-tuning")
+    tmp_path = conf_path + ".apt-repo-guard-tmp"
     with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(build_apt_tuning_text(plan))
     os.replace(tmp_path, conf_path)
@@ -523,7 +523,7 @@ def classify_apt_update_output(output_text):
             "canonical_partner_dead",
             "warning",
             "Retired Canonical Partner repository (archive.canonical.com) is unreachable/timing out.",
-            "Run `sudo ./armath-repo-guard apply` to comment out this obsolete partner line safely.",
+            "Run `sudo ./apt-repo-guard apply` to comment out this obsolete partner line safely.",
         )
 
     if "doesn't support architecture 'armv7l'" in output_text:
@@ -531,7 +531,7 @@ def classify_apt_update_output(output_text):
             "bogus_armv7l_arch",
             "notice",
             "APT is looking for bogus foreign architecture 'armv7l' (32-bit Raspbian uses 'armhf').",
-            "Run `sudo ./armath-repo-guard apply` to safely remove unused 'armv7l' (or pin [arch=armhf]).",
+            "Run `sudo ./apt-repo-guard apply` to safely remove unused 'armv7l' (or pin [arch=armhf]).",
         )
 
     if "NO_PUBKEY" in output_text or "EXPKEYSIG" in output_text or "signatures were invalid" in output_text:
@@ -557,7 +557,7 @@ def classify_apt_update_output(output_text):
             "releaseinfo_change",
             "error",
             "An archived OS repository changed its Suite label (e.g., stable -> oldoldstable).",
-            "Safe to refresh with `sudo apt-get update --allow-releaseinfo-change` (handled automatically by armath-repo-guard).",
+            "Safe to refresh with `sudo apt-get update --allow-releaseinfo-change` (handled automatically by apt-repo-guard).",
         )
 
     if "404  Not Found" in output_text or "does not have a Release file" in output_text:
@@ -565,7 +565,7 @@ def classify_apt_update_output(output_text):
             "repo_404",
             "error",
             "One or more configured repositories returned HTTP 404 Not Found.",
-            "Run `sudo ./armath-repo-guard diagnose` to see the exact failing file and verified archive replacement.",
+            "Run `sudo ./apt-repo-guard diagnose` to see the exact failing file and verified archive replacement.",
         )
 
     if "Could not get lock" in output_text or "Unable to acquire the dpkg frontend lock" in output_text:
@@ -573,7 +573,7 @@ def classify_apt_update_output(output_text):
             "dpkg_lock",
             "error",
             "Another background updater (such as unattended-upgrades) is holding the dpkg lock.",
-            "Wait for it to finish, then run `sudo ./armath-repo-guard autoupdate off` so it stops interrupting class.",
+            "Wait for it to finish, then run `sudo ./apt-repo-guard autoupdate off` so it stops interrupting active sessions.",
         )
 
     return findings

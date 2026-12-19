@@ -56,7 +56,7 @@ class BackupManager(object):
         if backup_root:
             self.backup_root = os.path.realpath(backup_root)
         else:
-            self.backup_root = os.path.join(self.root_dir, "var", "backups", "armath-repo-guard")
+            self.backup_root = os.path.join(self.root_dir, "var", "backups", "apt-repo-guard")
 
     def _rel_under_root(self, full_path):
         # type: (str) -> str
@@ -88,13 +88,13 @@ class BackupManager(object):
         # type: () -> List[str]
         targets = list(list_apt_source_files(root_dir=self.root_dir))
         for rel in (
-            os.path.join("etc", "apt", "apt.conf.d", "99-armath-no-autoupdate"),
-            os.path.join("etc", "apt", "apt.conf.d", "99-armath-apt-tuning"),
+            os.path.join("etc", "apt", "apt.conf.d", "99-apt-repo-guard-no-autoupdate"),
+            os.path.join("etc", "apt", "apt.conf.d", "99-apt-repo-guard-tuning"),
             os.path.join("etc", "update-manager", "release-upgrades"),
-            os.path.join("etc", "polkit-1", "localauthority", "50-local.d", "99-armath-disable-offline-update.pkla"),
-            os.path.join("etc", "polkit-1", "rules.d", "99-armath-disable-offline-update.rules"),
+            os.path.join("etc", "polkit-1", "localauthority", "50-local.d", "99-apt-repo-guard-disable-offline-update.pkla"),
+            os.path.join("etc", "polkit-1", "rules.d", "99-apt-repo-guard-disable-offline-update.rules"),
             os.path.join("etc", "dconf", "profile", "user"),
-            os.path.join("etc", "dconf", "db", "local.d", "99-armath-no-autoupdate"),
+            os.path.join("etc", "dconf", "db", "local.d", "99-apt-repo-guard-no-autoupdate"),
             os.path.join("var", "lib", "dpkg", "arch"),
         ):
             candidate = os.path.join(self.root_dir, rel)
@@ -258,7 +258,7 @@ class BackupManager(object):
     def _write_manifest(backup_dir, manifest):
         # type: (str, Dict[str, object]) -> None
         path = os.path.join(backup_dir, "manifest.json")
-        tmp = path + ".armath-tmp"
+        tmp = path + ".apt-repo-guard-tmp"
         with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(manifest, fh, indent=2, sort_keys=True)
             fh.write("\n")
@@ -336,7 +336,7 @@ class BackupManager(object):
             src_copy = os.path.join(files_dir, *rel_posix.split("/"))
             target = os.path.join(self.root_dir, *rel_posix.split("/"))
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            tmp_target = target + ".armath-restore-tmp"
+            tmp_target = target + ".apt-repo-guard-restore-tmp"
             shutil.copy2(src_copy, tmp_target)
             if os.name == "posix":
                 try:
@@ -346,7 +346,7 @@ class BackupManager(object):
             os.replace(tmp_target, target)
             restored.append(target)
 
-        # 3. Delete any drop-in files created by armath-repo-guard across any run & prune empty dirs
+        # 3. Delete any drop-in files created by apt-repo-guard across any run & prune empty dirs
         backed_rels = set(e["rel_path"] for e in manifest.get("files", []))
         removed_dconf = False
         etc_root = os.path.join(self.root_dir, "etc")

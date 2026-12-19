@@ -156,7 +156,7 @@ def probe_apt_repo(base_url, suite, timeout=5.0, ipv4_only=True):
     for candidate_url in urls:
         req = urllib.request.Request(
             candidate_url,
-            headers={"User-Agent": "armath-repo-guard/0.1.0"},
+            headers={"User-Agent": "apt-repo-guard/0.5.0"},
             method="GET",
         )
         try:

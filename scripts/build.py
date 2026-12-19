@@ -3,8 +3,8 @@
 
 Outputs (matching https-time-sync's dual single-file release pattern):
 
-    dist/v<VERSION>/armath-repo-guard-v<VERSION>.sh      (English git-style CLI for scripts & SSH)
-    dist/v<VERSION>/Armath-Repo-Guard-v<VERSION>.desktop (Double-click GUI with EN/RU/HY switcher)
+    dist/v<VERSION>/apt-repo-guard-v<VERSION>.sh      (English git-style CLI for scripts & SSH)
+    dist/v<VERSION>/APT-Repo-Guard-v<VERSION>.desktop (Double-click GUI with EN/RU/HY switcher)
 
 Both files verify their embedded zlib payload with SHA-256 and load modules straight from memory
 (zero temp-dir extraction at startup, zero PYTHONPATH, zero pip, Python 3.6+ stdlib only).
@@ -22,19 +22,19 @@ import subprocess
 import sys
 import zlib
 
-APP_NAME = "armath-repo-guard"
-DESKTOP_PREFIX = "Armath-Repo-Guard"
-PACKAGE = "armath_repo_guard"
+APP_NAME = "apt-repo-guard"
+DESKTOP_PREFIX = "APT-Repo-Guard"
+PACKAGE = "apt_repo_guard"
 DESCRIPTION = "Safe, live-probed EOL Linux APT mirror repair & Ubuntu shutdown-update guard."
 ICON_NAME = "system-software-update"
 DESKTOP_CATEGORIES = "System;Settings;"
-BUNDLE_MARKER = "ARMATH-SINGLE-FILE-BUNDLE"
+BUNDLE_MARKER = "SINGLE-FILE-BUNDLE"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 DESKTOP_META = {
-    "name_en": "Armath Repo Guard",
-    "name_ru": "Armath Repo Guard — Репозитории и обновления",
-    "name_hy": "Armath Repo Guard — Պահոցներ և թարմացումներ",
+    "name_en": "APT Repo Guard",
+    "name_ru": "APT Repo Guard — Репозитории и обновления",
+    "name_hy": "APT Repo Guard — Պահոցներ և թարմացումներ",
     "generic_en": "Linux Repository & Update Manager",
     "generic_ru": "Менеджер репозиториев и обновлений Linux",
     "generic_hy": "Linux պահոցների և թարմացումների կառավարիչ",

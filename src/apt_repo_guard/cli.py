@@ -1,4 +1,4 @@
-"""Best-practice POSIX/TUI CLI for armath-repo-guard (Python 3.6+ stdlib, zero PYTHONPATH)."""
+"""Best-practice POSIX/TUI CLI for apt-repo-guard (Python 3.6+ stdlib, zero PYTHONPATH)."""
 
 import argparse
 import difflib
@@ -48,7 +48,7 @@ def _is_live_linux_root(root_dir):
     return os.name == "posix" and os.path.realpath(root_dir) == os.path.realpath("/")
 
 
-def _require_root_if_live(root_dir, dry_run, cmd_hint="armath-repo-guard apply"):
+def _require_root_if_live(root_dir, dry_run, cmd_hint="apt-repo-guard apply"):
     # type: (str, bool, str) -> Optional[Tuple[str, str, str]]
     if dry_run or not _is_live_linux_root(root_dir):
         return None
@@ -104,7 +104,7 @@ def _make_console(args, stdout=None, stderr=None, stdin=None):
 def _print_plan_summary(con, profile, plan, auto_state, locks, baseline_sealed=False):
     # type: (Console, SystemProfile, RepairPlan, Dict[str, object], List[Tuple[str, str]], bool) -> None
     con.banner(
-        "Armath Repo Guard v{}".format(__version__),
+        "APT Repo Guard v{}".format(__version__),
         "Safe EOL APT Mirror Repair & Ubuntu Shutdown-Update Guard",
     )
 
@@ -309,7 +309,7 @@ def execute_apply(
     if do_repos and not plan.offline_detected:
         modified_files = apply_source_plan(plan)
         if apt_tuning_needs_changes(plan, root_dir=root_dir):
-            tuning_path = os.path.join(root_dir, "etc", "apt", "apt.conf.d", "99-armath-apt-tuning")
+            tuning_path = os.path.join(root_dir, "etc", "apt", "apt.conf.d", "99-apt-repo-guard-tuning")
             tuning_existed = os.path.isfile(tuning_path)
             write_apt_tuning_config(plan, root_dir=root_dir)
             if not tuning_existed:
@@ -416,10 +416,10 @@ def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_r
             notes.append("Restored original pre-install baseline (archived at {}).".format(res.get("archived_as") or "backup dir"))
 
     for rel in (
-        os.path.join("usr", "local", "bin", "armath-repo-guard"),
-        os.path.join("usr", "local", "share", "applications", "armath-repo-guard.desktop"),
-        os.path.join("etc", "bash_completion.d", "armath-repo-guard"),
-        os.path.join("opt", "armath-repo-guard"),
+        os.path.join("usr", "local", "bin", "apt-repo-guard"),
+        os.path.join("usr", "local", "share", "applications", "apt-repo-guard.desktop"),
+        os.path.join("etc", "bash_completion.d", "apt-repo-guard"),
+        os.path.join("opt", "apt-repo-guard"),
     ):
         target = os.path.join(root_dir, rel)
         if os.path.islink(target) or os.path.isfile(target):
@@ -508,13 +508,13 @@ def _cmd_diagnose(args, con, probe_fn=probe_apt_repo):
     con.write_out("")
     con.write_out(con.style("Read-only diagnose complete — ZERO files were modified.", con.ANSI_DIM))
     if plan.has_source_edits or (profile.distro_id == "ubuntu" and autoupdate_needs_changes(root_dir=args.root)):
-        con.write_out("Next step: {}".format(con.style("sudo armath-repo-guard apply", con.ANSI_BOLD)))
+        con.write_out("Next step: {}".format(con.style("sudo apt-repo-guard apply", con.ANSI_BOLD)))
     return EXIT_OK
 
 
 def _cmd_apply_or_fix(args, con, do_repos, do_autoupdate_off, input_fn=None, probe_fn=probe_apt_repo, apt_verify_fn=run_apt_update_verify):
     # type: (argparse.Namespace, Console, bool, bool, Optional[Callable[[str], str]], Callable[..., ProbeResult], Callable[[], Tuple[int, str]]) -> int
-    cmd_label = "armath-repo-guard {}".format(args.command or "apply")
+    cmd_label = "apt-repo-guard {}".format(args.command or "apply")
     perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint=cmd_label)
     if perm_err:
         con.error_box(perm_err[0], perm_err[1], perm_err[2])
@@ -575,7 +575,7 @@ def _cmd_apply_or_fix(args, con, do_repos, do_autoupdate_off, input_fn=None, pro
         con.error_box(
             str(res.get("error", "Apply failed")),
             why="Post-apply verification detected a fatal APT error and automatically restored your backup.",
-            fix="sudo armath-repo-guard diagnose --check-apt-output",
+            fix="sudo apt-repo-guard diagnose --check-apt-output",
         )
         for item in res.get("findings", []):
             con.write_err("  {} {} -> {}".format(con.badge(item["severity"]), item["summary"], item["hint"]))
@@ -589,7 +589,7 @@ def _cmd_apply_or_fix(args, con, do_repos, do_autoupdate_off, input_fn=None, pro
         con.write_out("  * {}".format(note))
     for item in res.get("findings", []):
         con.write_out("  {} {} -> {}".format(con.badge(item["severity"]), item["summary"], item["hint"]))
-    con.write_out("\n  Undo anytime: {}".format(con.style("sudo armath-repo-guard restore", con.ANSI_BOLD)))
+    con.write_out("\n  Undo anytime: {}".format(con.style("sudo apt-repo-guard restore", con.ANSI_BOLD)))
     return EXIT_OK
 
 
@@ -602,7 +602,7 @@ def _cmd_autoupdate(args, con):
             return EXIT_OK
         con.banner("Ubuntu Auto-Update & Shutdown-Update Status")
         rows = [
-            ("99-armath-no-autoupdate", con.badge("OK", "OFF") if state["no_autoupdate_conf_exists"] else con.badge("WARN", "ABSENT")),
+            ("99-apt-repo-guard-no-autoupdate", con.badge("OK", "OFF") if state["no_autoupdate_conf_exists"] else con.badge("WARN", "ABSENT")),
             ("Polkit Shutdown Block", con.badge("OK", "BLOCKED") if state["polkit_shutdown_block_active"] else con.badge("WARN", "ABSENT")),
             ("GNOME dconf Override", con.badge("OK", "NO DOWNLOAD") if state["dconf_no_autoupdate_exists"] else con.badge("WARN", "ABSENT")),
             ("Staged Shutdown Update", con.badge("FAIL", "STUCK MARKERS") if state["staged_offline_update"] else con.badge("OK", "NONE")),
@@ -615,7 +615,7 @@ def _cmd_autoupdate(args, con):
         con.kv_table(rows)
         return EXIT_OK
 
-    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="armath-repo-guard autoupdate {}".format(args.mode))
+    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="apt-repo-guard autoupdate {}".format(args.mode))
     if perm_err:
         con.error_box(perm_err[0], perm_err[1], perm_err[2])
         return EXIT_PERMISSION
@@ -650,7 +650,7 @@ def _cmd_protect(args, con):
         con.write_out("Pass `--hold <pkg>` only if you explicitly want to freeze a package version.")
         return EXIT_OK
 
-    perm_err = _require_root_if_live(args.root, False, cmd_hint="armath-repo-guard protect")
+    perm_err = _require_root_if_live(args.root, False, cmd_hint="apt-repo-guard protect")
     if perm_err:
         con.error_box(perm_err[0], perm_err[1], perm_err[2])
         return EXIT_PERMISSION
@@ -683,7 +683,7 @@ def _cmd_restore(args, con, input_fn=None):
             ))
         return EXIT_OK
 
-    perm_err = _require_root_if_live(args.root, False, cmd_hint="armath-repo-guard restore")
+    perm_err = _require_root_if_live(args.root, False, cmd_hint="apt-repo-guard restore")
     if perm_err:
         con.error_box(perm_err[0], perm_err[1], perm_err[2])
         return EXIT_PERMISSION
@@ -701,7 +701,7 @@ def _cmd_restore(args, con, input_fn=None):
     try:
         res = bm.restore_backup(backup_id=args.backup_id)
     except (FileNotFoundError, IOError) as exc:
-        con.error_box(str(exc), why="No matching verified backup was found.", fix="sudo armath-repo-guard restore --list")
+        con.error_box(str(exc), why="No matching verified backup was found.", fix="sudo apt-repo-guard restore --list")
         return EXIT_ERROR
     con.write_out("{} Restored '{}' ({} files restored, {} drop-ins removed).".format(
         con.badge("OK"), res["backup_id"], len(res["restored_files"]), len(res["removed_created_files"])
@@ -711,13 +711,13 @@ def _cmd_restore(args, con, input_fn=None):
 
 def _cmd_uninstall(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
-    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="armath-repo-guard uninstall")
+    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="apt-repo-guard uninstall")
     if perm_err:
         con.error_box(perm_err[0], perm_err[1], perm_err[2])
         return EXIT_PERMISSION
 
     if not args.dry_run and not con.confirm(
-        "Restore active baseline (if any) and uninstall armath-repo-guard?",
+        "Restore active baseline (if any) and uninstall apt-repo-guard?",
         default_yes=False,
         assume_yes=getattr(args, "yes", False),
         input_fn=input_fn,
@@ -735,7 +735,7 @@ def _cmd_uninstall(args, con, input_fn=None):
         con.write_out("  removed: {}".format(p))
     for n in res.get("notes", []):
         con.write_out("  * {}".format(n))
-    con.write_out("{} armath-repo-guard uninstalled cleanly.".format(con.badge("OK")))
+    con.write_out("{} apt-repo-guard uninstalled cleanly.".format(con.badge("OK")))
     return EXIT_OK
 
 
@@ -752,13 +752,13 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
 
     perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="bash {} install-cli".format(os.path.basename(str(bundle))))
     if perm_err:
-        con.error_box(perm_err[0], "Installing writes /usr/local/bin/armath-repo-guard and /etc/bash_completion.d/.", perm_err[2])
+        con.error_box(perm_err[0], "Installing writes /usr/local/bin/apt-repo-guard and /etc/bash_completion.d/.", perm_err[2])
         return EXIT_PERMISSION
 
     menu_desktop = render_menu_desktop_entry(__version__)
     preview = install_single_file(
-        "armath-repo-guard",
-        "armath_repo_guard",
+        "apt-repo-guard",
+        "apt_repo_guard",
         str(bundle),
         bash_completion_script(),
         root_dir=args.root,
@@ -766,12 +766,12 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         desktop_entry_text=menu_desktop,
     )
     if not preview.get("ok"):
-        con.error_box(str(preview.get("error")), fix="Copy the original armath-repo-guard-v*.sh release file again.")
+        con.error_box(str(preview.get("error")), fix="Copy the original apt-repo-guard-v*.sh release file again.")
         return EXIT_ERROR
 
     con.banner(
-        "Armath Repo Guard v{} — Install System Command".format(__version__),
-        "Copies this single file to /usr/local/bin so you can type `armath-repo-guard` anywhere.",
+        "APT Repo Guard v{} — Install System Command".format(__version__),
+        "Copies this single file to /usr/local/bin so you can type `apt-repo-guard` anywhere.",
     )
     current = "not installed"
     if preview["old_layout"] == "single-file":
@@ -814,8 +814,8 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         return EXIT_OK
 
     res = install_single_file(
-        "armath-repo-guard",
-        "armath_repo_guard",
+        "apt-repo-guard",
+        "apt_repo_guard",
         str(bundle),
         bash_completion_script(),
         root_dir=args.root,
@@ -831,21 +831,21 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         con.write_out("  {} Removed legacy {}".format(con.badge("OK", "CLEANED"), path))
     for note in res.get("notes", []):
         con.write_out("  {} {}".format(con.badge("OK", "DONE"), note))
-    con.write_out("\nNext: sudo armath-repo-guard            (interactive menu)")
-    con.write_out("      sudo armath-repo-guard diagnose   (read-only check)")
+    con.write_out("\nNext: sudo apt-repo-guard            (interactive menu)")
+    con.write_out("      sudo apt-repo-guard diagnose   (read-only check)")
     return EXIT_OK
 
 
 def _installed_cli_status(root_dir):
     # type: (str) -> Tuple[str, str, bool]
     """Return (status_line, install_menu_label, recommend_install) based on /usr/local/bin state."""
-    info = inspect_installed("armath-repo-guard", "armath_repo_guard", root_dir=root_dir)
+    info = inspect_installed("apt-repo-guard", "apt_repo_guard", root_dir=root_dir)
     layout = str(info.get("layout", "none"))
     old_ver = str(info.get("version", ""))
     if layout == "none":
         return (
             "Not installed",
-            "Install `armath-repo-guard` v{} system command (recommended)".format(__version__),
+            "Install `apt-repo-guard` v{} system command (recommended)".format(__version__),
             True,
         )
     if layout == "legacy":
@@ -874,7 +874,7 @@ def _installed_cli_status(root_dir):
             False,
         )
     return (
-        "Other file at /usr/local/bin/armath-repo-guard",
+        "Other file at /usr/local/bin/apt-repo-guard",
         "Replace with single-file v{}".format(__version__),
         False,
     )
@@ -947,7 +947,7 @@ def _run_interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_pat
         cli_status, install_label, recommend_install = _installed_cli_status(args.root)
 
         con.banner(
-            "Armath Repo Guard v{} — Interactive Terminal".format(__version__),
+            "APT Repo Guard v{} — Interactive Terminal".format(__version__),
             "{} ({}) | CLI: {} | Baseline: {}".format(
                 profile.pretty_name,
                 profile.primary_arch or "?",
@@ -1080,7 +1080,7 @@ def _check_unknown_command(argv, stderr_stream):
             return None
         matches = difflib.get_close_matches(tok, KNOWN_COMMANDS, n=3, cutoff=0.5)
         stderr_stream.write(  # type: ignore
-            "armath-repo-guard: '{}' is not a command. See 'armath-repo-guard --help'.\n".format(tok)
+            "apt-repo-guard: '{}' is not a command. See 'apt-repo-guard --help'.\n".format(tok)
         )
         if matches:
             stderr_stream.write("\nDid you mean:\n")  # type: ignore
@@ -1109,25 +1109,25 @@ def build_parser():
 
     epilog = (
         "Examples:\n"
-        "  armath-repo-guard                               Interactive menu (auto-sudo when needed)\n"
-        "  armath-repo-guard diagnose --check-apt-output   Read-only check\n"
-        "  armath-repo-guard diagnose --json               Machine-readable JSON output\n"
-        "  sudo armath-repo-guard apply -n                 Dry-run preview (no changes)\n"
-        "  sudo armath-repo-guard apply -y                 Non-interactive apply (for scripts)\n"
-        "  sudo armath-repo-guard restore                  Restore original pre-install baseline\n"
-        "  armath-repo-guard help apply                    Show help for a specific command\n"
-        "  armath-repo-guard gui [--lang en|ru|hy]         Open desktop GUI (default: English)\n\n"
+        "  apt-repo-guard                               Interactive menu (auto-sudo when needed)\n"
+        "  apt-repo-guard diagnose --check-apt-output   Read-only check\n"
+        "  apt-repo-guard diagnose --json               Machine-readable JSON output\n"
+        "  sudo apt-repo-guard apply -n                 Dry-run preview (no changes)\n"
+        "  sudo apt-repo-guard apply -y                 Non-interactive apply (for scripts)\n"
+        "  sudo apt-repo-guard restore                  Restore original pre-install baseline\n"
+        "  apt-repo-guard help apply                    Show help for a specific command\n"
+        "  apt-repo-guard gui [--lang en|ru|hy]         Open desktop GUI (default: English)\n\n"
         "Exit Codes:\n"
         "  0 = OK   1 = Error   2 = Usage   3 = Needs sudo   4 = Offline/Lock   130 = Ctrl+C\n"
     )
     parser = argparse.ArgumentParser(
-        prog="armath-repo-guard",
+        prog="apt-repo-guard",
         parents=[shared_root],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Safe, live-probed EOL Linux APT mirror repair & Ubuntu shutdown-update guard.",
         epilog=epilog,
     )
-    parser.add_argument("-V", "--version", action="version", version="armath-repo-guard {}".format(__version__))
+    parser.add_argument("-V", "--version", action="version", version="apt-repo-guard {}".format(__version__))
     parser.add_argument("--root", default="/", help=argparse.SUPPRESS)
     parser.add_argument("--backup-dir", default=None, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command")
@@ -1176,12 +1176,12 @@ def build_parser():
     p_rest.add_argument("--json", action="store_true", help="Emit JSON on stdout (for `--list`).")
     _add_root(p_rest)
 
-    p_inst = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `armath-repo-guard` system command.")
+    p_inst = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `apt-repo-guard` system command.")
     p_inst.add_argument("-n", "--dry-run", action="store_true", help="Show what would be installed without writing anything.")
     p_inst.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Restore active baseline and remove the installed command, menu icon, and completion.")
-    p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived /var/backups/armath-repo-guard folder.")
+    p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived /var/backups/apt-repo-guard folder.")
     p_un.add_argument("-n", "--dry-run", action="store_true", help="Preview uninstall without removing anything.")
     _add_root(p_un)
 
@@ -1189,7 +1189,7 @@ def build_parser():
     p_gui.add_argument("--lang", choices=["en", "ru", "hy"], default=None, help="Initial UI language (default: en).")
     _add_root(p_gui)
 
-    p_help = sub.add_parser("help", parents=[shared_sub], help="Show help for armath-repo-guard or a specific command.")
+    p_help = sub.add_parser("help", parents=[shared_sub], help="Show help for apt-repo-guard or a specific command.")
     p_help.add_argument("topic", nargs="?", default=None, help="Command name (e.g. diagnose, apply, restore).")
 
     p_comp = sub.add_parser("completion", parents=[shared_sub], help="Print shell tab-completion script (e.g. `completion bash`).")

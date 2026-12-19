@@ -10,10 +10,10 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_repo_guard.autoupdate import DCONF_DB_REL, POLKIT_PKLA_REL, POLKIT_RULES_REL
-from armath_repo_guard.backup import BackupManager
-from armath_repo_guard.cli import execute_apply, execute_uninstall
-from armath_repo_guard.probe import ProbeResult
+from apt_repo_guard.autoupdate import DCONF_DB_REL, POLKIT_PKLA_REL, POLKIT_RULES_REL
+from apt_repo_guard.backup import BackupManager
+from apt_repo_guard.cli import execute_apply, execute_uninstall
+from apt_repo_guard.probe import ProbeResult
 
 
 def _build_fake_ubuntu_root(root):
@@ -66,18 +66,18 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
             with open(src_path, "r", encoding="utf-8") as fh:
                 new_sources = fh.read()
             self.assertIn("deb http://archive.ubuntu.com/ubuntu bionic main universe", new_sources)
-            self.assertIn("# [armath-repo-guard: disabled retired unreachable Canonical Partner repo]", new_sources)
+            self.assertIn("# [apt-repo-guard: disabled retired unreachable Canonical Partner repo]", new_sources)
 
             # 2. Verify stuck shutdown update markers were cleared!
             self.assertFalse(os.path.exists(os.path.join(tmp, "system-update")))
             self.assertFalse(os.path.exists(os.path.join(tmp, "var", "lib", "PackageKit", "prepared-update")))
 
             # 3. Verify InstallOnShutdown=false, Polkit .pkla & .rules, GNOME dconf, and Prompt=never created!
-            no_auto = os.path.join(tmp, "etc", "apt", "apt.conf.d", "99-armath-no-autoupdate")
+            no_auto = os.path.join(tmp, "etc", "apt", "apt.conf.d", "99-apt-repo-guard-no-autoupdate")
             pkla = os.path.join(tmp, POLKIT_PKLA_REL)
             rules = os.path.join(tmp, POLKIT_RULES_REL)
             dconf = os.path.join(tmp, DCONF_DB_REL)
-            tuning = os.path.join(tmp, "etc", "apt", "apt.conf.d", "99-armath-apt-tuning")
+            tuning = os.path.join(tmp, "etc", "apt", "apt.conf.d", "99-apt-repo-guard-tuning")
             with open(no_auto, "r", encoding="utf-8") as fh:
                 self.assertIn('Unattended-Upgrade::InstallOnShutdown "false";', fh.read())
             self.assertTrue(os.path.isfile(pkla))
@@ -120,7 +120,7 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
             with open(os.path.join(tmp, "etc", "apt", "sources.list"), "r", encoding="utf-8") as fh:
                 self.assertIn("http://legacy.raspbian.org/raspbian/", fh.read())
             # Ubuntu-only auto-update / Polkit shutdown blockers were NOT written on Raspbian!
-            self.assertFalse(os.path.isfile(os.path.join(tmp, "etc", "apt", "apt.conf.d", "99-armath-no-autoupdate")))
+            self.assertFalse(os.path.isfile(os.path.join(tmp, "etc", "apt", "apt.conf.d", "99-apt-repo-guard-no-autoupdate")))
             self.assertFalse(os.path.isfile(os.path.join(tmp, POLKIT_PKLA_REL)))
             self.assertTrue(any("Ubuntu-only" in n for n in res["notes"]))
 
@@ -143,7 +143,7 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
                 self.assertEqual(fh.read(), orig_sources)
             self.assertFalse(os.path.isfile(os.path.join(tmp, POLKIT_PKLA_REL)))
             # Unsealed failed Run #1 baseline was cleanly discarded
-            self.assertFalse(os.path.isdir(os.path.join(tmp, "var", "backups", "armath-repo-guard", "baseline")))
+            self.assertFalse(os.path.isdir(os.path.join(tmp, "var", "backups", "apt-repo-guard", "baseline")))
 
     def test_twice_and_thrice_apply_never_overwrites_or_loses_original_baseline(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -181,7 +181,7 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
             # Pre-existing manual sources.list.bak was also archived inside baseline!
             self.assertTrue(
                 os.path.isfile(
-                    os.path.join(tmp, "var", "backups", "armath-repo-guard", "baseline", "preexisting_baks", "etc", "apt", "sources.list.bak")
+                    os.path.join(tmp, "var", "backups", "apt-repo-guard", "baseline", "preexisting_baks", "etc", "apt", "sources.list.bak")
                 )
             )
 
@@ -217,19 +217,19 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
                 self.assertEqual(fh.read(), orig_release)
             # Original drop-ins all removed cleanly & archived baseline still exists on disk (never deleted!)
             self.assertFalse(os.path.isfile(os.path.join(tmp, POLKIT_PKLA_REL)))
-            self.assertTrue(os.path.isdir(os.path.join(tmp, "var", "backups", "armath-repo-guard", restored["archived_as"])))
+            self.assertTrue(os.path.isdir(os.path.join(tmp, "var", "backups", "apt-repo-guard", restored["archived_as"])))
 
     def test_uninstall_restores_removes_compiled_dconf_empty_dirs_cli_and_optional_backups(self):
         with tempfile.TemporaryDirectory() as tmp:
             _build_fake_ubuntu_root(tmp)
             # Simulate installed CLI files in /opt and /usr/local/bin + compiled dconf binary
-            opt_dir = os.path.join(tmp, "opt", "armath-repo-guard")
+            opt_dir = os.path.join(tmp, "opt", "apt-repo-guard")
             bin_dir = os.path.join(tmp, "usr", "local", "bin")
             os.makedirs(opt_dir)
             os.makedirs(bin_dir)
             with open(os.path.join(opt_dir, "VERSION"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("0.1.3\n")
-            with open(os.path.join(bin_dir, "armath-repo-guard"), "w", encoding="utf-8", newline="\n") as fh:
+            with open(os.path.join(bin_dir, "apt-repo-guard"), "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("#!/bin/sh\n")
 
             res = execute_apply(root_dir=tmp, probe_fn=_fake_ubuntu_probe, apt_verify_fn=lambda: (0, "OK\n"))
@@ -246,8 +246,8 @@ class TestBackupRollbackAndAutoupdate(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(tmp, "etc", "dconf")))
             self.assertFalse(os.path.exists(os.path.join(tmp, "etc", "polkit-1")))
             self.assertFalse(os.path.exists(opt_dir))
-            self.assertFalse(os.path.exists(os.path.join(bin_dir, "armath-repo-guard")))
-            self.assertFalse(os.path.exists(os.path.join(tmp, "var", "backups", "armath-repo-guard")))
+            self.assertFalse(os.path.exists(os.path.join(bin_dir, "apt-repo-guard")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "var", "backups", "apt-repo-guard")))
 
 
 if __name__ == "__main__":

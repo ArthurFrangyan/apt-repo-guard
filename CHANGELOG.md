@@ -1,8 +1,14 @@
 # Changelog
 
-All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documented in this file.
+All notable changes to **APT Repo Guard (`apt-repo-guard`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+
+## [0.5.0] - 2026-12-19
+
+### Changed
+- **General Open-Source Project Rename (`armath-repo-guard` → `apt-repo-guard`):**
+  - Renamed CLI command, Python package, desktop entry, drop-in config names (`99-apt-repo-guard-no-autoupdate`, `99-apt-repo-guard-tuning`, `99-apt-repo-guard-disable-offline-update.{pkla,rules}`), backup path (`/var/backups/apt-repo-guard`), and single-file release deliverables (`dist/v0.5.0/apt-repo-guard-v0.5.0.sh` & `dist/v0.5.0/APT-Repo-Guard-v0.5.0.desktop`) to general-purpose names for any Ubuntu, Debian, or Raspberry Pi system.
 
 ## [0.4.0] - 2026-12-19
 

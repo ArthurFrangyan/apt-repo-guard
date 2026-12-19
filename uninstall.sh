@@ -7,4 +7,4 @@ if [ "${EUID:-$(id -u)}" -ne 0 ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "$SCRIPT_DIR/armath-repo-guard" uninstall "$@"
+exec "$SCRIPT_DIR/apt-repo-guard" uninstall "$@"

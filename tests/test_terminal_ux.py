@@ -12,7 +12,7 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_repo_guard.cli import (
+from apt_repo_guard.cli import (
     _cmd_apply_or_fix,
     _installed_cli_status,
     _run_interactive_menu,
@@ -21,8 +21,8 @@ from armath_repo_guard.cli import (
     execute_uninstall,
     main,
 )
-from armath_repo_guard.probe import ProbeResult
-from armath_repo_guard.tui import EXIT_INTERRUPTED, Console, bash_completion_script
+from apt_repo_guard.probe import ProbeResult
+from apt_repo_guard.tui import EXIT_INTERRUPTED, Console, bash_completion_script
 
 
 class _AsciiBuffer(io.StringIO):
@@ -44,14 +44,14 @@ class TestTerminalUX(unittest.TestCase):
             self.assertFalse(con.use_utf8)
             con.banner("Test Banner", "Subtitle")
             con.diff_box("Preview", [("sources.list:1", "old", "new")])
-            con.error_box("Something failed", why="Reason", fix="sudo armath-repo-guard diagnose")
+            con.error_box("Something failed", why="Reason", fix="sudo apt-repo-guard diagnose")
             out_txt = buf.getvalue()
             err_txt = err.getvalue()
             self.assertNotIn("\x1b[", out_txt)
             self.assertNotIn("\x1b[", err_txt)
             self.assertIn("- old", out_txt)
             self.assertIn("+ new", out_txt)
-            self.assertIn("sudo armath-repo-guard diagnose", err_txt)
+            self.assertIn("sudo apt-repo-guard diagnose", err_txt)
             # Pure ASCII check
             out_txt.encode("ascii")
             err_txt.encode("ascii")
@@ -121,11 +121,11 @@ class TestTerminalUX(unittest.TestCase):
         out = io.StringIO()
         rc = main(["completion", "bash"], stdout=out, stderr=io.StringIO())
         self.assertEqual(rc, 0)
-        self.assertIn("_armath_repo_guard_completions", out.getvalue())
+        self.assertIn("_apt_repo_guard_completions", out.getvalue())
         self.assertEqual(out.getvalue(), bash_completion_script())
 
         with tempfile.TemporaryDirectory() as tmp:
-            comp_file = os.path.join(tmp, "etc", "bash_completion.d", "armath-repo-guard")
+            comp_file = os.path.join(tmp, "etc", "bash_completion.d", "apt-repo-guard")
             os.makedirs(os.path.dirname(comp_file))
             with open(comp_file, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(bash_completion_script())
@@ -191,12 +191,12 @@ class TestTerminalUX(unittest.TestCase):
                 con=con,
                 sudo_runner=lambda cmd: sudo_calls.append(cmd) or 0,
                 force_non_root=True,
-                bundle_path="/tmp/armath-repo-guard.sh",
+                bundle_path="/tmp/apt-repo-guard.sh",
             )
             self.assertEqual(rc_priv, 0)
             self.assertEqual(len(sudo_calls), 1)
             self.assertEqual(sudo_calls[0][0], "sudo")
-            self.assertIn("/tmp/armath-repo-guard.sh", sudo_calls[0])
+            self.assertIn("/tmp/apt-repo-guard.sh", sudo_calls[0])
             self.assertIn("apply", sudo_calls[0])
 
 

@@ -13,9 +13,9 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_repo_guard.distro import SystemProfile
-from armath_repo_guard.probe import ProbeResult, probe_apt_repo
-from armath_repo_guard.sources import (
+from apt_repo_guard.distro import SystemProfile
+from apt_repo_guard.probe import ProbeResult, probe_apt_repo
+from apt_repo_guard.sources import (
     apply_source_plan,
     classify_apt_update_output,
     parse_sources_files,
@@ -104,7 +104,7 @@ class TestMirrorProbingAndSources(unittest.TestCase):
             with open(os.path.join(apt_dir, "sources.list"), "r", encoding="utf-8") as fh:
                 updated = fh.read()
             self.assertIn("deb {}/ubuntu-active bionic main universe".format(base), updated)
-            self.assertIn("# [armath-repo-guard: disabled retired unreachable Canonical Partner repo]", updated)
+            self.assertIn("# [apt-repo-guard: disabled retired unreachable Canonical Partner repo]", updated)
 
     def test_offline_lab_refuses_to_modify_or_disable_any_repo(self):
         with tempfile.TemporaryDirectory() as tmp:

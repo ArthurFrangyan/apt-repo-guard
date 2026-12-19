@@ -1,4 +1,4 @@
-"""Armath Linux Repo Guard & Auto-Update Controller (Python 3.6+ stdlib only)."""
+"""APT Repo Guard & Auto-Update Controller (Python 3.6+ stdlib only)."""
 
 import os
 

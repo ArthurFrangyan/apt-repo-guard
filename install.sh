@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Install armath-repo-guard from the source tree.
+# Install apt-repo-guard from the source tree.
 # Builds the single-file release (scripts/build.py) and installs that ONE file as
-# /usr/local/bin/armath-repo-guard (+ bash completion). Re-running is safe; the old
-# /opt/armath-repo-guard layout from v0.1/v0.2 is migrated automatically.
+# /usr/local/bin/apt-repo-guard (+ bash completion). Re-running is safe; the old
+# /opt/apt-repo-guard layout from v0.1/v0.2 is migrated automatically.
 set -euo pipefail
 
 if [ "${EUID:-$(id -u)}" -ne 0 ]; then
@@ -20,4 +20,4 @@ WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 python3 -B "$SCRIPT_DIR/scripts/build.py" --out-dir "$WORK_DIR" --cli-only --quiet
-python3 -B "$WORK_DIR/v$VERSION/armath-repo-guard-v$VERSION.sh" install-cli --yes "$@"
+python3 -B "$WORK_DIR/v$VERSION/apt-repo-guard-v$VERSION.sh" install-cli --yes "$@"

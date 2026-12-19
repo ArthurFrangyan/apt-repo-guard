@@ -263,8 +263,8 @@ class Console(object):
 
 def bash_completion_script():
     # type: () -> str
-    return """# Bash completion for armath-repo-guard
-_armath_repo_guard_completions() {
+    return """# Bash completion for apt-repo-guard
+_apt_repo_guard_completions() {
     local cur prev words cword
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
@@ -317,5 +317,5 @@ _armath_repo_guard_completions() {
             ;;
     esac
 }
-complete -F _armath_repo_guard_completions armath-repo-guard
+complete -F _apt_repo_guard_completions apt-repo-guard
 """

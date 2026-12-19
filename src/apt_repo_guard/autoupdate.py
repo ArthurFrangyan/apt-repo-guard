@@ -5,15 +5,15 @@ import re
 import subprocess
 from typing import Dict, List, Optional, Tuple
 
-NO_AUTOUPDATE_CONF = "99-armath-no-autoupdate"
+NO_AUTOUPDATE_CONF = "99-apt-repo-guard-no-autoupdate"
 POLKIT_PKLA_REL = os.path.join(
-    "etc", "polkit-1", "localauthority", "50-local.d", "99-armath-disable-offline-update.pkla"
+    "etc", "polkit-1", "localauthority", "50-local.d", "99-apt-repo-guard-disable-offline-update.pkla"
 )
 POLKIT_RULES_REL = os.path.join(
-    "etc", "polkit-1", "rules.d", "99-armath-disable-offline-update.rules"
+    "etc", "polkit-1", "rules.d", "99-apt-repo-guard-disable-offline-update.rules"
 )
 DCONF_PROFILE_REL = os.path.join("etc", "dconf", "profile", "user")
-DCONF_DB_REL = os.path.join("etc", "dconf", "db", "local.d", "99-armath-no-autoupdate")
+DCONF_DB_REL = os.path.join("etc", "dconf", "db", "local.d", "99-apt-repo-guard-no-autoupdate")
 STAGED_UPDATE_RELS = (
     "system-update",
     os.path.join("var", "lib", "PackageKit", "prepared-update"),
@@ -54,7 +54,7 @@ def _atomic_write(path, content):
     # type: (str, str) -> bool
     existed = os.path.isfile(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + ".armath-tmp"
+    tmp_path = path + ".apt-repo-guard-tmp"
     with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(content)
     os.replace(tmp_path, path)
@@ -138,7 +138,7 @@ def set_autoupdate_off(root_dir="/", dry_run=False):
     # 1. Disable APT::Periodic + Unattended-Upgrade::InstallOnShutdown
     conf_path = os.path.join(root_dir, "etc", "apt", "apt.conf.d", NO_AUTOUPDATE_CONF)
     conf_content = (
-        "// Managed by armath-repo-guard — disables Ubuntu background & shutdown auto-updates\n"
+        "// Managed by apt-repo-guard — disables Ubuntu background & shutdown auto-updates\n"
         'APT::Periodic::Enable "0";\n'
         'APT::Periodic::Update-Package-Lists "0";\n'
         'APT::Periodic::Download-Upgradeable-Packages "0";\n'
@@ -175,7 +175,7 @@ def set_autoupdate_off(root_dir="/", dry_run=False):
     )
     rules_path = os.path.join(root_dir, POLKIT_RULES_REL)
     rules_content = (
-        "// Managed by armath-repo-guard — hides/blocks GNOME shutdown offline update trigger\n"
+        "// Managed by apt-repo-guard — hides/blocks GNOME shutdown offline update trigger\n"
         "polkit.addRule(function(action, subject) {\n"
         '    if (action.id == "org.freedesktop.packagekit.trigger-offline-update") {\n'
         "        return polkit.Result.NO;\n"
@@ -195,7 +195,7 @@ def set_autoupdate_off(root_dir="/", dry_run=False):
     dconf_profile = os.path.join(root_dir, DCONF_PROFILE_REL)
     dconf_db = os.path.join(root_dir, DCONF_DB_REL)
     dconf_content = (
-        "# Managed by armath-repo-guard — stops GNOME Software staging shutdown updates\n"
+        "# Managed by apt-repo-guard — stops GNOME Software staging shutdown updates\n"
         "[org/gnome/software]\n"
         "download-updates=false\n"
         "download-updates-notify=false\n"

@@ -1,4 +1,4 @@
-"""Progressive-disclosure trilingual desktop GUI (GTK3 with Tkinter fallback) for armath-repo-guard.
+"""Progressive-disclosure trilingual desktop GUI (GTK3 with Tkinter fallback) for apt-repo-guard.
 
 - Default language is English ('en') with instant 1-click EN / RU / HY switching in the header bar.
 - Prefers passwordless `sudo -n` (default Raspberry Pi OS) before falling back to `pkexec`.
@@ -24,7 +24,7 @@ from .selfinstall import inspect_installed, version_tuple
 
 
 class RepoGuardController(object):
-    """Bridge between the desktop GUI and the scriptable armath-repo-guard CLI engine."""
+    """Bridge between the desktop GUI and the scriptable apt-repo-guard CLI engine."""
 
     def __init__(self, root_dir="/"):
         # type: (str) -> None
@@ -61,18 +61,18 @@ class RepoGuardController(object):
             return [sys.executable, "-B", str(BUNDLE_PATH)]
         if BUNDLE_CLI_BYTES:
             if not self._temp_cli or not os.path.isfile(self._temp_cli):
-                fd, tmp = tempfile.mkstemp(prefix="armath-repo-guard-cli-", suffix=".sh")
+                fd, tmp = tempfile.mkstemp(prefix="apt-repo-guard-cli-", suffix=".sh")
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(BUNDLE_CLI_BYTES)
                 os.chmod(tmp, 0o700)
                 self._temp_cli = tmp
                 atexit.register(self._cleanup_temp_cli)
             return [sys.executable, "-B", self._temp_cli]
-        installed = os.path.join(self.root_dir, "usr", "local", "bin", "armath-repo-guard")
+        installed = os.path.join(self.root_dir, "usr", "local", "bin", "apt-repo-guard")
         if os.path.isfile(installed):
             return [sys.executable, "-B", installed]
         here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-        src_launcher = os.path.join(here, "armath-repo-guard")
+        src_launcher = os.path.join(here, "apt-repo-guard")
         if os.path.isfile(src_launcher):
             return [sys.executable, "-B", src_launcher]
         return [sys.executable, "-B", os.path.realpath(sys.argv[0])]
@@ -102,7 +102,7 @@ class RepoGuardController(object):
         # type: () -> Dict[str, object]
         profile = detect_system_profile(root_dir=self.root_dir)
         bm = BackupManager(root_dir=self.root_dir)
-        inst = inspect_installed("armath-repo-guard", "armath_repo_guard", root_dir=self.root_dir)
+        inst = inspect_installed("apt-repo-guard", "apt_repo_guard", root_dir=self.root_dir)
         layout = str(inst.get("layout", "none"))
         old_ver = str(inst.get("version", ""))
         needs_install = layout in ("none", "legacy") or (
@@ -568,5 +568,5 @@ def launch_gui(lang=None, root_dir="/"):
     try:
         return _run_tk(controller, chosen)
     except Exception as exc:
-        sys.stderr.write("ERROR: Could not open desktop GUI ({}). Use CLI mode instead: armath-repo-guard --help\n".format(exc))
+        sys.stderr.write("ERROR: Could not open desktop GUI ({}). Use CLI mode instead: apt-repo-guard --help\n".format(exc))
         return 1

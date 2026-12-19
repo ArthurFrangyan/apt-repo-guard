@@ -1,4 +1,4 @@
-"""Trilingual (English default, Russian, Armenian) UI strings & desktop metadata for armath-repo-guard.
+"""Trilingual (English default, Russian, Armenian) UI strings & desktop metadata for apt-repo-guard.
 
 Used strictly by the desktop GUI and .desktop files; shell CLI output remains English-only.
 Python 3.6+ stdlib only.
@@ -18,7 +18,7 @@ LANG_BUTTON_LABELS = {
 
 STRINGS = {
     "en": {
-        "app_title": "Armath Repo Guard",
+        "app_title": "APT Repo Guard",
         "app_subtitle": "Safe APT repository repair & Ubuntu shutdown-update guard",
         "lang_label": "Language:",
         "status_heading": "System Status",
@@ -52,13 +52,13 @@ STRINGS = {
         "confirm_apply_msg": "Check mirrors live, repair broken links, and block stuck Ubuntu shutdown updates?\nYour original settings are saved in an immutable backup first.",
         "confirm_restore_title": "Restore Original Backup?",
         "confirm_restore_msg": "Restore your computer's exact original APT & update settings from before first install?",
-        "confirm_uninstall_title": "Uninstall Armath Repo Guard?",
-        "confirm_uninstall_msg": "Restore original settings (if active) and remove Armath Repo Guard from this computer?\nNative Chromium 78 / Chrome 77 are never touched.",
+        "confirm_uninstall_title": "Uninstall APT Repo Guard?",
+        "confirm_uninstall_msg": "Restore original settings (if active) and remove APT Repo Guard from this computer?\nNative Chromium 78 / Chrome 77 are never touched.",
         "btn_yes": "Continue",
         "btn_cancel": "Cancel",
     },
     "ru": {
-        "app_title": "Armath Repo Guard",
+        "app_title": "APT Repo Guard",
         "app_subtitle": "Безопасный ремонт репозиториев APT и защита от зависающих обновлений Ubuntu",
         "lang_label": "Язык:",
         "status_heading": "Состояние системы",
@@ -92,13 +92,13 @@ STRINGS = {
         "confirm_apply_msg": "Проверить зеркала, исправить нерабочие ссылки и отключить зависающие обновления Ubuntu?\nИсходные настройки сначала будут сохранены в резервную копию.",
         "confirm_restore_title": "Восстановить исходные настройки?",
         "confirm_restore_msg": "Вернуть точные исходные настройки APT и обновлений, которые были до установки?",
-        "confirm_uninstall_title": "Удалить Armath Repo Guard?",
-        "confirm_uninstall_msg": "Восстановить исходные настройки (если активны) и удалить Armath Repo Guard с этого компьютера?\nВстроенные Chromium 78 / Chrome 77 не затрагиваются.",
+        "confirm_uninstall_title": "Удалить APT Repo Guard?",
+        "confirm_uninstall_msg": "Восстановить исходные настройки (если активны) и удалить APT Repo Guard с этого компьютера?\nВстроенные Chromium 78 / Chrome 77 не затрагиваются.",
         "btn_yes": "Продолжить",
         "btn_cancel": "Отмена",
     },
     "hy": {
-        "app_title": "Armath Repo Guard",
+        "app_title": "APT Repo Guard",
         "app_subtitle": "APT պահոցների անվտանգ վերականգնում և Ubuntu-ի կախվող թարմացումների արգելափակում",
         "lang_label": "Լեզու՝",
         "status_heading": "Համակարգի վիճակը",
@@ -132,8 +132,8 @@ STRINGS = {
         "confirm_apply_msg": "Ստուգել պահոցները, ուղղել չաշխատող հղումները և անջատել Ubuntu-ի կախվող թարմացումնե՞րը։\nՍկզբնական կարգավորումները նախ պահպանվում են անձեռնմխելի պահուստում։",
         "confirm_restore_title": "Վերականգնե՞լ սկզբնական պահուստը",
         "confirm_restore_msg": "Վերադարձնե՞լ համակարգչի APT և թարմացումների սկզբնական կարգավորումները։",
-        "confirm_uninstall_title": "Հեռացնե՞լ Armath Repo Guard-ը",
-        "confirm_uninstall_msg": "Վերականգնել սկզբնական կարգավորումները (եթե ակտիվ են) և հեռացնել Armath Repo Guard-ը՞։\nՏեղադրված Chromium 78 / Chrome 77 բրաուզերները չեն վնասվի։",
+        "confirm_uninstall_title": "Հեռացնե՞լ APT Repo Guard-ը",
+        "confirm_uninstall_msg": "Վերականգնել սկզբնական կարգավորումները (եթե ակտիվ են) և հեռացնել APT Repo Guard-ը՞։\nՏեղադրված Chromium 78 / Chrome 77 բրաուզերները չեն վնասվի։",
         "btn_yes": "Շարունակել",
         "btn_cancel": "Չեղարկել",
     },
@@ -157,7 +157,7 @@ def tr(lang, key, **kwargs):
 def lang_pref_path(home_dir=None):
     # type: (object) -> str
     base = str(home_dir) if home_dir else os.path.expanduser("~")
-    return os.path.join(base, ".config", "armath-repo-guard", "ui-lang")
+    return os.path.join(base, ".config", "apt-repo-guard", "ui-lang")
 
 
 def load_saved_lang(home_dir=None):
@@ -186,16 +186,16 @@ def save_lang(lang, home_dir=None):
     return code
 
 
-def render_menu_desktop_entry(version, exec_cmd="/usr/local/bin/armath-repo-guard gui"):
+def render_menu_desktop_entry(version, exec_cmd="/usr/local/bin/apt-repo-guard gui"):
     # type: (str, str) -> str
     """Standard FreeDesktop Applications Menu .desktop entry with English (default), Russian, and Armenian."""
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
-        "Name=Armath Repo Guard\n"
-        "Name[ru]=Armath Repo Guard — Репозитории и обновления\n"
-        "Name[hy]=Armath Repo Guard — Պահոցներ և թարմացումներ\n"
+        "Name=APT Repo Guard\n"
+        "Name[ru]=APT Repo Guard — Репозитории и обновления\n"
+        "Name[hy]=APT Repo Guard — Պահոցներ և թարմացումներ\n"
         "GenericName=Linux Repository & Update Manager\n"
         "GenericName[ru]=Менеджер репозиториев и обновлений Linux\n"
         "GenericName[hy]=Linux պահոցների և թարմացումների կառավարիչ\n"
