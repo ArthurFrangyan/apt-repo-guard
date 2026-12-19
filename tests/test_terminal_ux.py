@@ -230,6 +230,26 @@ class TestTerminalUX(unittest.TestCase):
         self.assertEqual(sudo_cmds[0][0], "sudo")
         self.assertIn("--disable-dead-ppas", sudo_cmds[0])
 
+    def test_interactive_menu_help_and_q_exit_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "etc", "apt"))
+            with open(os.path.join(tmp, "etc", "os-release"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write('ID=ubuntu\nVERSION_ID="18.04"\nVERSION_CODENAME=bionic\nPRETTY_NAME="Ubuntu 18.04"\n')
+            with open(os.path.join(tmp, "etc", "apt", "sources.list"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("# empty\n")
+
+            answers = iter(["h", "", "h apply", "", "?", "", "q"])
+            out = io.StringIO()
+            err = io.StringIO()
+            rc = main(["--no-color", "--root", tmp], stdout=out, stderr=err, input_fn=lambda _p: next(answers))
+            self.assertEqual(rc, 0)
+            txt = out.getvalue()
+            self.assertIn("[h/?]", txt)
+            self.assertIn("[0/q]", txt)
+            self.assertIn("Help & Command Reference", txt)
+            self.assertIn("Menu Keys:", txt)
+            self.assertIn("usage: apt-repo-guard apply", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

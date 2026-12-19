@@ -4,6 +4,13 @@ All notable changes to **APT Repo Guard (`apt-repo-guard`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-19
+
+### Improved
+- **Interactive Menu Help & Exit Ergonomics (`tui.py`, `cli.py`):**
+  - Added `[h/?]  Help (CLI commands, flags & examples)` directly in the interactive terminal menu (supports `h`, `?`, `help`, plus focused `h <command>` topic lookup and a Menu Keys legend).
+  - Updated the exit row to `[0/q]  Exit` so both numbered-menu (`0`) and Unix-terminal (`q`) users see their preferred exit key upfront.
+
 ## [0.6.1] - 2026-12-19
 
 ### Improved

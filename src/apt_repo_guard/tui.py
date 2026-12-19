@@ -225,16 +225,25 @@ class Console(object):
                 return False
             self.write_err("Please enter 'y' or 'n'.")
 
-    def menu_prompt(self, title, options, default_choice=None, input_fn=None):
-        # type: (str, List[Tuple[str, str]], Optional[str], Optional[Callable[[str], str]]) -> str
-        """Render a clean numbered interactive menu with optional smart default and return key (or 'q')."""
+    def menu_prompt(self, title, options, default_choice=None, input_fn=None, show_help=True):
+        # type: (str, List[Tuple[str, str]], Optional[str], Optional[Callable[[str], str]], bool) -> str
+        """Render a clean numbered interactive menu with optional smart default and return key (or 'h'/'q')."""
         self.section(title)
+        key_width = max([len("[{}]".format(k)) for k, _ in options] + [5])
         for key, desc in options:
-            self.write_out("  {}  {}".format(self.style("[{}]".format(key), self.ANSI_CYAN, self.ANSI_BOLD), desc))
-        self.write_out("  {}  Exit".format(self.style("[0]", self.ANSI_DIM)))
+            lbl = "[{}]".format(key).ljust(key_width)
+            self.write_out("  {}  {}".format(self.style(lbl, self.ANSI_CYAN, self.ANSI_BOLD), desc))
+        if show_help:
+            self.write_out(
+                "  {}  Help (CLI commands, flags & examples)".format(
+                    self.style("[h/?]".ljust(key_width), self.ANSI_DIM)
+                )
+            )
+        self.write_out("  {}  Exit".format(self.style("[0/q]".ljust(key_width), self.ANSI_DIM)))
         reader = input_fn if input_fn is not None else input
         valid = set(k.lower() for k, _ in options)
         exit_keys = set(["0", "q", "quit", "exit"])
+        help_keys = set(["h", "?", "help", "-h", "--help"])
         default_norm = default_choice.lower() if default_choice else None
         prompt_text = "\nChoose an option [{}]: ".format(default_choice) if default_choice else "\nChoose an option: "
         while True:
@@ -246,9 +255,16 @@ class Console(object):
                 return default_norm
             if choice in exit_keys:
                 return "q"
+            if show_help:
+                if choice in help_keys:
+                    return "h"
+                parts = choice.split(None, 1)
+                if len(parts) == 2 and parts[0] in ("h", "?", "help"):
+                    return "h:" + parts[1].strip()
             if choice in valid:
                 return choice
-            self.write_err("Invalid choice '{}'. Enter one of: {}, 0".format(choice, ", ".join(sorted(valid))))
+            extra_hint = "h/? (help), 0/q (exit)" if show_help else "0/q (exit)"
+            self.write_err("Invalid choice '{}'. Enter one of: {}, {}".format(choice, ", ".join(sorted(valid)), extra_hint))
 
     def pause(self, message="Press Enter to return to the menu...", input_fn=None):
         # type: (str, Optional[Callable[[str], str]]) -> bool

@@ -1114,7 +1114,20 @@ def _run_interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_pat
         if choice == "q":
             return EXIT_OK
 
-        if choice == "1":
+        if choice == "h" or choice.startswith("h:"):
+            topic = choice[2:].strip() if choice.startswith("h:") else ""
+            if topic:
+                main(["help", topic] + extra, stdout=con.stdout, stderr=con.stderr, stdin=con.stdin)
+            else:
+                con.section("Help & Command Reference")
+                build_parser().print_help(con.stdout)  # type: ignore
+                con.write_out("\nMenu Keys:")
+                con.write_out(
+                    "  Enter = default action   1-{} = run action   h / ? (or 'h <cmd>') = help   0 / q = exit   Ctrl+C = cancel".format(
+                        len(options)
+                    )
+                )
+        elif choice == "1":
             _run_menu_subcommand(
                 ["diagnose", "--check-apt-output"] + root_args + extra,
                 needs_root=False,
