@@ -225,21 +225,40 @@ class Console(object):
                 return False
             self.write_err("Please enter 'y' or 'n'.")
 
-    def menu_prompt(self, title, options, input_fn=None):
-        # type: (str, List[Tuple[str, str]], Optional[Callable[[str], str]]) -> str
-        """Render a clean numbered interactive menu and return the selected key (or 'q')."""
+    def menu_prompt(self, title, options, default_choice=None, input_fn=None):
+        # type: (str, List[Tuple[str, str]], Optional[str], Optional[Callable[[str], str]]) -> str
+        """Render a clean numbered interactive menu with optional smart default and return key (or 'q')."""
         self.section(title)
         for key, desc in options:
             self.write_out("  {}  {}".format(self.style("[{}]".format(key), self.ANSI_CYAN, self.ANSI_BOLD), desc))
-        self.write_out("  {}  Quit".format(self.style("[q]", self.ANSI_DIM)))
+        self.write_out("  {}  Exit".format(self.style("[0]", self.ANSI_DIM)))
         reader = input_fn if input_fn is not None else input
         valid = set(k.lower() for k, _ in options)
-        valid.add("q")
+        exit_keys = set(["0", "q", "quit", "exit"])
+        default_norm = default_choice.lower() if default_choice else None
+        prompt_text = "\nChoose an option [{}]: ".format(default_choice) if default_choice else "\nChoose an option: "
         while True:
-            choice = reader("\nChoose an option: ").strip().lower()
+            try:
+                choice = reader(prompt_text).strip().lower()
+            except (EOFError, StopIteration):
+                return "q"
+            if not choice and default_norm and default_norm in valid:
+                return default_norm
+            if choice in exit_keys:
+                return "q"
             if choice in valid:
                 return choice
-            self.write_err("Invalid choice '{}'. Enter one of: {}".format(choice, ", ".join(sorted(valid))))
+            self.write_err("Invalid choice '{}'. Enter one of: {}, 0".format(choice, ", ".join(sorted(valid))))
+
+    def pause(self, message="Press Enter to return to the menu...", input_fn=None):
+        # type: (str, Optional[Callable[[str], str]]) -> bool
+        """Pause after a menu action before redrawing the loop; returns False on EOF."""
+        reader = input_fn if input_fn is not None else input
+        try:
+            reader("\n" + self.style(message, self.ANSI_DIM) + " ")
+            return True
+        except (EOFError, StopIteration):
+            return False
 
 
 def bash_completion_script():

@@ -12,7 +12,15 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_repo_guard.cli import _cmd_apply_or_fix, build_parser, execute_uninstall, main
+from armath_repo_guard.cli import (
+    _cmd_apply_or_fix,
+    _installed_cli_status,
+    _run_interactive_menu,
+    _run_menu_subcommand,
+    build_parser,
+    execute_uninstall,
+    main,
+)
 from armath_repo_guard.probe import ProbeResult
 from armath_repo_guard.tui import EXIT_INTERRUPTED, Console, bash_completion_script
 
@@ -132,6 +140,64 @@ class TestTerminalUX(unittest.TestCase):
         rc_int = main(["--no-color"], stdout=io.StringIO(), stderr=err, input_fn=raise_ctrl_c)
         self.assertEqual(rc_int, EXIT_INTERRUPTED)
         self.assertIn("Cancelled by user", err.getvalue())
+
+    def test_looping_menu_smart_default_and_auto_sudo_elevation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "etc", "apt"))
+            with open(os.path.join(tmp, "etc", "os-release"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write('ID=ubuntu\nVERSION_ID="18.04"\nVERSION_CODENAME=bionic\nPRETTY_NAME="Ubuntu 18.04"\n')
+            with open(os.path.join(tmp, "etc", "apt", "sources.list"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("# empty\n")
+
+            # Not installed -> recommends install-cli
+            st0, lbl0, rec0 = _installed_cli_status(tmp)
+            self.assertEqual(st0, "Not installed")
+            self.assertTrue(rec0)
+            self.assertIn("recommended", lbl0)
+
+            # Looping menu: run option 3 (autoupdate status), press Enter to return, then 0 to exit
+            prompts = []
+            answers = iter(["3", "", "0"])
+
+            def fake_input(prompt):
+                prompts.append(prompt)
+                return next(answers)
+
+            out = io.StringIO()
+            rc = main(["--no-color", "--root", tmp], stdout=out, stderr=io.StringIO(), input_fn=fake_input)
+            self.assertEqual(rc, 0)
+            self.assertTrue(any("[1]" in p for p in prompts), prompts)
+            self.assertTrue(any("return to the menu" in p for p in prompts), prompts)
+            self.assertGreaterEqual(out.getvalue().count("Interactive Terminal"), 2)
+
+            # Auto-sudo elevation triggers ONLY for privileged commands, NEVER for read-only ones
+            sudo_calls = []
+            con = Console(color_mode="never", stdout=io.StringIO(), stderr=io.StringIO())
+            rc_ro = _run_menu_subcommand(
+                ["autoupdate", "status", "--root", tmp, "--no-color"],
+                needs_root=False,
+                root_dir=tmp,
+                con=con,
+                sudo_runner=lambda cmd: sudo_calls.append(cmd) or 0,
+                force_non_root=True,
+            )
+            self.assertEqual(rc_ro, 0)
+            self.assertEqual(sudo_calls, [])
+
+            rc_priv = _run_menu_subcommand(
+                ["apply", "--no-color"],
+                needs_root=True,
+                root_dir=tmp,
+                con=con,
+                sudo_runner=lambda cmd: sudo_calls.append(cmd) or 0,
+                force_non_root=True,
+                bundle_path="/tmp/armath-repo-guard.sh",
+            )
+            self.assertEqual(rc_priv, 0)
+            self.assertEqual(len(sudo_calls), 1)
+            self.assertEqual(sudo_calls[0][0], "sudo")
+            self.assertIn("/tmp/armath-repo-guard.sh", sudo_calls[0])
+            self.assertIn("apply", sudo_calls[0])
 
 
 if __name__ == "__main__":

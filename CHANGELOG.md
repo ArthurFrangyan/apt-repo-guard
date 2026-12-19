@@ -4,6 +4,13 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-19
+
+### Improved (Adopted Best Practices From `https-time-sync`)
+- **Looping Interactive Menu With Live Status & Smart Default (`tui.py`, `cli.py`):** The interactive menu now stays open in a clean loop with `"Press Enter to return to the menu..."` and `[0] Exit`, refreshes live installed version & baseline status on every turn, and auto-selects the smartest default action (`install-cli` when running from an uninstalled/newer bundle, `diagnose` once up to date).
+- **Automatic `sudo` Elevation Inside Menu (`cli.py`):** Coaches can now open `bash armath-repo-guard-v0.3.1.sh` without `sudo`; read-only actions (`diagnose`, `autoupdate status`, `completion`) run unprivileged while privileged actions (`apply`, `restore`, `uninstall`, `install-cli`) automatically elevate via `sudo`.
+- **Clean Systemd Restore (`backup.py`):** Runs `systemctl daemon-reload` and `systemctl reset-failed` after restoring timers/services on live Linux so no failed unit ghosts remain.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

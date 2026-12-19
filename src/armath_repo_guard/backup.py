@@ -376,6 +376,17 @@ class BackupManager(object):
         prior_units = prior_auto.get("systemd_units", {}) if isinstance(prior_auto, dict) else {}
         if is_live_linux:
             set_autoupdate_on(root_dir=self.root_dir, prior_unit_states=prior_units or None, dry_run=False)
+            for sysctl_cmd in (["systemctl", "daemon-reload"], ["systemctl", "reset-failed"]):
+                try:
+                    subprocess.run(
+                        sysctl_cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        universal_newlines=True,
+                        timeout=15,
+                    )
+                except OSError:
+                    pass
             if removed_dconf:
                 try:
                     subprocess.run(
