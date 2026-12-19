@@ -4,6 +4,14 @@ All notable changes to **APT Repo Guard (`apt-repo-guard`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-19
+
+### Improved
+- **Best-Practice `sudo` Permission UX (`cli.py`):**
+  - Privileged commands now fail fast with exact flag-preserving `sudo ...` copy-paste commands + `-n` (`--dry-run`) preview tip on `stderr` and semantic exit code `3`.
+  - When run interactively on a TTY (without `-y`/`--json`), offers a 1-keystroke `Re-run this command with sudo now? [Y/n]` prompt; stays 100% non-blocking when invoked by scripts.
+  - `diagnose --check-apt-output` gracefully skips live `apt-get update` when run without `sudo` instead of printing raw dpkg lock permission errors.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

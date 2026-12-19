@@ -199,6 +199,37 @@ class TestTerminalUX(unittest.TestCase):
             self.assertIn("/tmp/apt-repo-guard.sh", sudo_calls[0])
             self.assertIn("apply", sudo_calls[0])
 
+    def test_sudo_permission_ux_script_non_blocking_and_tty_offer(self):
+        import argparse
+        from apt_repo_guard.cli import _enforce_root_or_elevate
+        from apt_repo_guard.tui import EXIT_PERMISSION
+
+        args = argparse.Namespace(root="/", yes=False, json=False, quiet=False, _raw_argv=["apply", "--disable-dead-ppas"])
+        # Non-TTY / scripted: never hangs, prints exact sudo command + -n tip on stderr, exits 3
+        err_s = io.StringIO()
+        con_s = Console(color_mode="never", stdout=io.StringIO(), stderr=err_s)
+        rc_s = _enforce_root_or_elevate(args, con_s, "apt-repo-guard apply", force_non_root=True)
+        self.assertEqual(rc_s, EXIT_PERMISSION)
+        self.assertIn("Administrator privileges required", err_s.getvalue())
+        self.assertIn("--disable-dead-ppas", err_s.getvalue())
+        self.assertIn("--dry-run", err_s.getvalue())
+
+        # Interactive TTY: pressing 'n' returns EXIT_PERMISSION; pressing 'y' invokes sudo with exact args
+        sudo_cmds = []
+        rc_no = _enforce_root_or_elevate(
+            args, con_s, "apt-repo-guard apply", input_fn=lambda _p: "n", sudo_runner=lambda c: sudo_cmds.append(c) or 0, force_non_root=True
+        )
+        self.assertEqual(rc_no, EXIT_PERMISSION)
+        self.assertEqual(sudo_cmds, [])
+
+        rc_yes = _enforce_root_or_elevate(
+            args, con_s, "apt-repo-guard apply", input_fn=lambda _p: "y", sudo_runner=lambda c: sudo_cmds.append(c) or 0, force_non_root=True
+        )
+        self.assertEqual(rc_yes, 0)
+        self.assertEqual(len(sudo_cmds), 1)
+        self.assertEqual(sudo_cmds[0][0], "sudo")
+        self.assertIn("--disable-dead-ppas", sudo_cmds[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -48,17 +49,99 @@ def _is_live_linux_root(root_dir):
     return os.name == "posix" and os.path.realpath(root_dir) == os.path.realpath("/")
 
 
-def _require_root_if_live(root_dir, dry_run, cmd_hint="apt-repo-guard apply"):
-    # type: (str, bool, str) -> Optional[Tuple[str, str, str]]
-    if dry_run or not _is_live_linux_root(root_dir):
+def _build_sudo_cmd(raw_argv=None, fallback_cmd="apt-repo-guard apply"):
+    # type: (Optional[List[str]], str) -> Tuple[List[str], str]
+    """Return (exec_argv_without_sudo, copy_paste_sudo_display) preserving exact flags."""
+    if raw_argv is not None:
+        if BUNDLE_PATH and os.path.isfile(str(BUNDLE_PATH)):
+            exec_cmd = [sys.executable, "-B", str(BUNDLE_PATH)] + list(raw_argv)
+            display = "sudo bash {} {}".format(
+                shlex.quote(os.path.basename(str(BUNDLE_PATH))),
+                " ".join(shlex.quote(a) for a in raw_argv),
+            ).strip()
+        else:
+            prog = os.path.basename(sys.argv[0]) or "apt-repo-guard"
+            exec_cmd = [sys.executable, "-B", os.path.realpath(sys.argv[0])] + list(raw_argv)
+            display = "sudo {} {}".format(
+                shlex.quote(prog),
+                " ".join(shlex.quote(a) for a in raw_argv),
+            ).strip()
+        return exec_cmd, display
+    return [], "sudo {}".format(fallback_cmd)
+
+
+def _require_root_if_live(
+    root_dir,
+    dry_run,
+    cmd_hint="apt-repo-guard apply",
+    why="This command edits files under /etc/apt, /etc/polkit-1, /etc/dconf, or systemd timers.",
+    supports_dry_run=True,
+    raw_argv=None,
+    force_non_root=False,
+):
+    # type: (str, bool, str, str, bool, Optional[List[str]], bool) -> Optional[Tuple[str, str, str, List[str]]]
+    if dry_run:
         return None
-    if hasattr(os, "geteuid") and os.geteuid() != 0:
-        return (
-            "Administrator privileges required.",
-            "This command edits files under /etc/apt, /etc/polkit-1, /etc/dconf, or systemd timers.",
-            "sudo {}".format(cmd_hint),
-        )
-    return None
+    if not force_non_root:
+        if not _is_live_linux_root(root_dir):
+            return None
+        if not (hasattr(os, "geteuid") and os.geteuid() != 0):
+            return None
+    exec_cmd, display = _build_sudo_cmd(raw_argv=raw_argv, fallback_cmd=cmd_hint)
+    fix = display
+    if supports_dry_run:
+        fix += "\n       (Tip: add -n / --dry-run to preview safely without sudo.)"
+    return ("Administrator privileges required (not running as root).", why, fix, exec_cmd)
+
+
+def _enforce_root_or_elevate(
+    args,
+    con,
+    cmd_hint,
+    why="This command edits files under /etc/apt, /etc/polkit-1, /etc/dconf, or systemd timers.",
+    supports_dry_run=True,
+    dry_run=False,
+    input_fn=None,
+    sudo_runner=None,
+    force_non_root=False,
+):
+    # type: (argparse.Namespace, Console, str, str, bool, bool, Optional[Callable[[str], str]], Optional[Callable[[List[str]], int]], bool) -> Optional[int]
+    """Check root privileges upfront. Prints Problem/Why/Fix on stderr; offers 1-key sudo re-run on interactive TTY."""
+    raw_argv = getattr(args, "_raw_argv", None)
+    perm_err = _require_root_if_live(
+        args.root,
+        dry_run,
+        cmd_hint=cmd_hint,
+        why=why,
+        supports_dry_run=supports_dry_run,
+        raw_argv=raw_argv,
+        force_non_root=force_non_root,
+    )
+    if not perm_err:
+        return None
+    problem, reason, fix, exec_cmd = perm_err
+    con.error_box(problem, reason, fix)
+
+    # Never prompt or block when scripted / piped / --yes / --json!
+    can_prompt = (
+        (con.interactive or input_fn is not None)
+        and not getattr(args, "yes", False)
+        and not getattr(args, "json", False)
+        and not getattr(args, "quiet", False)
+        and bool(exec_cmd)
+    )
+    sudo_bin = "sudo" if sudo_runner is not None else shutil.which("sudo")
+    if can_prompt and sudo_bin:
+        if con.confirm("Re-run this command with sudo now?", default_yes=True, assume_yes=False, input_fn=input_fn):
+            full = [sudo_bin] + exec_cmd
+            if sudo_runner is not None:
+                return int(sudo_runner(full))
+            try:
+                return int(subprocess.run(full).returncode)
+            except OSError as exc:
+                con.error_box("Failed to run sudo.", str(exc), fix)
+                return EXIT_ERROR
+    return EXIT_PERMISSION
 
 
 def run_apt_update_verify():
@@ -482,19 +565,33 @@ def _cmd_diagnose(args, con, probe_fn=probe_apt_repo):
     apt_rc = None
     findings = []  # type: List[Dict[str, str]]
     apt_out = ""
+    apt_skipped_non_root = False
     if args.check_apt_output and _is_live_linux_root(args.root):
-        apt_rc, apt_out = run_apt_update_verify()
-        findings = classify_apt_update_output(apt_out)
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            apt_skipped_non_root = True
+        else:
+            apt_rc, apt_out = run_apt_update_verify()
+            findings = classify_apt_update_output(apt_out)
 
     if args.json:
         payload = _serialize_diagnose_json(
             profile, plan, auto_state, locks, bm.has_sealed_baseline(), apt_rc=apt_rc, findings=findings
         )
+        if apt_skipped_non_root:
+            payload["apt_check_skipped_reason"] = "requires_sudo"
         con.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")  # type: ignore
         return EXIT_OK
 
     _print_plan_summary(con, profile, plan, auto_state, locks, baseline_sealed=bm.has_sealed_baseline())
-    if apt_rc is not None:
+    if apt_skipped_non_root:
+        con.section("Live `apt-get update` Check")
+        con.write_out(
+            "  {} Skipped live `apt-get update` (requires sudo). Live HTTP mirror probes above still succeeded.".format(
+                con.badge("INFO", "NO SUDO")
+            )
+        )
+        con.write_out("  Tip: run `sudo apt-repo-guard diagnose --check-apt-output` to also classify live APT output.")
+    elif apt_rc is not None:
         con.section("Live `apt-get update` Classification (exit {})".format(apt_rc))
         if findings:
             for item in findings:
@@ -515,10 +612,9 @@ def _cmd_diagnose(args, con, probe_fn=probe_apt_repo):
 def _cmd_apply_or_fix(args, con, do_repos, do_autoupdate_off, input_fn=None, probe_fn=probe_apt_repo, apt_verify_fn=run_apt_update_verify):
     # type: (argparse.Namespace, Console, bool, bool, Optional[Callable[[str], str]], Callable[..., ProbeResult], Callable[[], Tuple[int, str]]) -> int
     cmd_label = "apt-repo-guard {}".format(args.command or "apply")
-    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint=cmd_label)
-    if perm_err:
-        con.error_box(perm_err[0], perm_err[1], perm_err[2])
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(args, con, cmd_hint=cmd_label, dry_run=args.dry_run, input_fn=input_fn)
+    if perm_rc is not None:
+        return perm_rc
 
     bm = BackupManager(root_dir=args.root, backup_root=args.backup_dir)
     # Preview plan first so interactive users ALWAYS see Before -> After before confirming!
@@ -615,10 +711,14 @@ def _cmd_autoupdate(args, con):
         con.kv_table(rows)
         return EXIT_OK
 
-    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="apt-repo-guard autoupdate {}".format(args.mode))
-    if perm_err:
-        con.error_box(perm_err[0], perm_err[1], perm_err[2])
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="apt-repo-guard autoupdate {}".format(args.mode),
+        dry_run=args.dry_run,
+    )
+    if perm_rc is not None:
+        return perm_rc
 
     if args.mode == "off":
         profile = detect_system_profile(root_dir=args.root)
@@ -650,10 +750,16 @@ def _cmd_protect(args, con):
         con.write_out("Pass `--hold <pkg>` only if you explicitly want to freeze a package version.")
         return EXIT_OK
 
-    perm_err = _require_root_if_live(args.root, False, cmd_hint="apt-repo-guard protect")
-    if perm_err:
-        con.error_box(perm_err[0], perm_err[1], perm_err[2])
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="apt-repo-guard protect",
+        why="Holding or unholding APT packages modifies the dpkg selection database.",
+        supports_dry_run=False,
+        dry_run=False,
+    )
+    if perm_rc is not None:
+        return perm_rc
 
     for pkg in args.hold:
         proc = subprocess.run(["apt-mark", "hold", pkg], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
@@ -683,10 +789,17 @@ def _cmd_restore(args, con, input_fn=None):
             ))
         return EXIT_OK
 
-    perm_err = _require_root_if_live(args.root, False, cmd_hint="apt-repo-guard restore")
-    if perm_err:
-        con.error_box(perm_err[0], perm_err[1], perm_err[2])
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="apt-repo-guard restore",
+        why="Restoring writes original APT and update files back into /etc.",
+        supports_dry_run=False,
+        dry_run=False,
+        input_fn=input_fn,
+    )
+    if perm_rc is not None:
+        return perm_rc
 
     target_id = args.backup_id or (BASELINE_ID if bm.has_sealed_baseline() else "latest")
     if not con.confirm(
@@ -711,10 +824,16 @@ def _cmd_restore(args, con, input_fn=None):
 
 def _cmd_uninstall(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
-    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="apt-repo-guard uninstall")
-    if perm_err:
-        con.error_box(perm_err[0], perm_err[1], perm_err[2])
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="apt-repo-guard uninstall",
+        why="Uninstalling restores system files under /etc and removes installed CLI files under /usr/local.",
+        dry_run=args.dry_run,
+        input_fn=input_fn,
+    )
+    if perm_rc is not None:
+        return perm_rc
 
     if not args.dry_run and not con.confirm(
         "Restore active baseline (if any) and uninstall apt-repo-guard?",
@@ -750,10 +869,16 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         )
         return EXIT_USAGE
 
-    perm_err = _require_root_if_live(args.root, args.dry_run, cmd_hint="bash {} install-cli".format(os.path.basename(str(bundle))))
-    if perm_err:
-        con.error_box(perm_err[0], "Installing writes /usr/local/bin/apt-repo-guard and /etc/bash_completion.d/.", perm_err[2])
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="bash {} install-cli".format(os.path.basename(str(bundle))),
+        why="Installing writes /usr/local/bin/apt-repo-guard, menu launcher, and /etc/bash_completion.d/.",
+        dry_run=args.dry_run,
+        input_fn=input_fn,
+    )
+    if perm_rc is not None:
+        return perm_rc
 
     menu_desktop = render_menu_desktop_entry(__version__)
     preview = install_single_file(
@@ -1220,6 +1345,7 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
     parser = build_parser()
     try:
         args = parser.parse_args(raw_argv)
+        args._raw_argv = list(raw_argv)
         con = _make_console(args, stdout=out_stream, stderr=err_stream, stdin=stdin)
         if args.command == "help":
             if args.topic:
