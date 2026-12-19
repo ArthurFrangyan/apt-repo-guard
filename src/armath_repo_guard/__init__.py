@@ -2,9 +2,10 @@
 
 import os
 
-# Injected by the single-file release loader (scripts/build.py); None when running from source.
+# Injected by the single-file release loaders (scripts/build.py); None when running from source.
 BUNDLE_PATH = globals().get("__bundle_path__")  # type: ignore
 BUNDLE_BUILD = globals().get("__bundle_build__")  # type: ignore
+BUNDLE_CLI_BYTES = globals().get("__bundle_cli_bytes__")  # type: ignore
 
 
 def _read_version():

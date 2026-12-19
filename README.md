@@ -2,7 +2,9 @@
 
 Standalone Linux utility for **Ubuntu** (`18.04 bionic` and newer/older releases) and **Raspberry Pi / Raspbian / Debian** (`10 buster` and newer/older releases).
 
-- **Single-File Release (`v0.3.1`, like `https-time-sync`):** Copy **ONE** self-contained file (`armath-repo-guard-v0.3.1.sh`, ~49 KB, pure ASCII, pure LF) via USB or `scp` and run it directly with `bash`, `sh`, `python3`, or `./` — works on FAT32/exFAT USB drives without `chmod +x`, imports straight from memory (zero temp files, zero SD wear, SHA-256 verified), and installs itself as `/usr/local/bin/armath-repo-guard` with `install-cli`.
+- **Dual Single-File Releases (`v0.4.0`, matching `https-time-sync`):**
+  - **Double-Click GUI App (`Armath-Repo-Guard-v0.4.0.desktop`):** For everyday users (no terminal or English needed!). Includes localized `.desktop` metadata (`EN` / `RU` / `HY`) and a **1-click `EN | RU | HY` switcher** right in the header (defaults to English), GTK3 + Tkinter fallback, passwordless `sudo -n` before `pkexec`, and progressive-disclosure log drawer.
+  - **Automation-First CLI (`armath-repo-guard-v0.4.0.sh`):** Strictly English, `git`-standard (`--help`, `help <cmd>`, `-n`/`-y`/`-q`/`-v`/`-V`, flags before or after subcommands, concise `Did you mean` typo hints), 100% runnable by other scripts without hanging, runs via `bash`/`sh`/`python3`/`./` from USB/FAT32 without `chmod +x`, SHA-256 verified in-memory loader (zero temp files).
 - **Zero dependencies & zero `PYTHONPATH`:** Uses only Python 3.6+ standard library (`Ubuntu 18.04` ships Python `3.6.9`; `Raspbian 10` ships Python `3.7.3`) — works even when `apt` is currently broken!
 - **Best-practice Terminal UX:** Run `bash armath-repo-guard-v0.3.1.sh` (even **without `sudo`**!) for a looping interactive menu that shows live installed status, picks the smart default action, and auto-elevates with `sudo` only for privileged commands — or script any subcommand cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color` / `NO_COLOR`, automatic ASCII fallback, live HTTP probe progress, Before→After diff preview, Problem/Why/Fix error boxes, semantic exit codes (`0/1/2/3/4/130`), and `bash` tab completion.
 - **Never guesses:** Probes every repository URL live over HTTP/HTTPS before touching a single line, and refuses to modify anything if the computer is offline.
@@ -11,30 +13,32 @@ Standalone Linux utility for **Ubuntu** (`18.04 bionic` and newer/older releases
 
 ---
 
-## Quick Start (Single-File Release — Recommended)
+## Quick Start (Single-File Releases — Recommended)
 
-### 1. Copy ONE file to Ubuntu PC (`armath-pc`) or Raspberry Pi (`armathpi`)
-Build once (or grab from `dist/v0.3.1/`):
+Build both release files into `dist/v0.4.0/`:
 ```bash
 python3 scripts/build.py
 ```
-Copy the single file via `scp` or USB flash drive:
-```powershell
-scp apps\armath-repo-guard\dist\v0.3.1\armath-repo-guard-v0.3.1.sh armath@192.168.1.52:~/
-scp apps\armath-repo-guard\dist\v0.3.1\armath-repo-guard-v0.3.1.sh pi@192.168.1.100:~/
-```
 
-### 2. Run directly (no `chmod +x`, no install, and no `sudo` needed to open the menu!)
-```bash
-bash armath-repo-guard-v0.3.1.sh                                   # Looping interactive menu (auto-sudo when needed)
-bash armath-repo-guard-v0.3.1.sh diagnose --check-apt-output       # Read-only check (0 files changed)
-sudo bash armath-repo-guard-v0.3.1.sh apply                        # Preview diff -> confirm [Y/n] -> apply
-sudo bash armath-repo-guard-v0.3.1.sh apply --yes                  # Unattended / scripted mode
-```
+| Edition | Best For | Single Release File |
+|---|---|---|
+| **GUI App (EN / RU / HY)** | Regular users on Ubuntu / Raspberry Pi Desktop (double-click, no terminal) | `dist/v0.4.0/Armath-Repo-Guard-v0.4.0.desktop` |
+| **CLI Script (English)** | Automation, other scripts, SSH, headless Pis | `dist/v0.4.0/armath-repo-guard-v0.4.0.sh` |
 
-### 3. Optional: Install as the system-wide `armath-repo-guard` command (+ Bash completion)
+### Option 1: Double-Click Desktop App (English / Русский / Հայերեն)
+1. Copy **`Armath-Repo-Guard-v0.4.0.desktop`** to Desktop, Downloads, or a USB drive.
+2. **Double-click** it *(choose **Execute** if asked)*.
+3. Default language is **English** — click **`EN`**, **`RU`**, or **`HY`** in the top-right corner anytime to switch instantly!
+4. Click **Fix Repositories & Stop Stuck Updates** (or **Install App & Command** to add it to your Applications Menu).
+
+### Option 2: `git`-Style Scriptable CLI (English, Automation-Ready)
 ```bash
-sudo bash armath-repo-guard-v0.3.1.sh install-cli
+bash armath-repo-guard-v0.4.0.sh                                   # Interactive menu (auto-sudo when needed)
+bash armath-repo-guard-v0.4.0.sh help apply                        # Git-style help for any command
+bash armath-repo-guard-v0.4.0.sh diagnose --json                   # Machine-readable JSON for other scripts
+sudo bash armath-repo-guard-v0.4.0.sh apply -n                     # Dry-run preview (no changes)
+sudo bash armath-repo-guard-v0.4.0.sh apply -y                     # Non-interactive script apply
+sudo bash armath-repo-guard-v0.4.0.sh install-cli                  # Install `armath-repo-guard` + menu icon + completion
 ```
 *(Copies that ONE file atomically to `/usr/local/bin/armath-repo-guard`, migrates any older `/opt/armath-repo-guard` install, and installs `/etc/bash_completion.d/armath-repo-guard`. Re-running is idempotent and guards against accidental downgrades!)*
 

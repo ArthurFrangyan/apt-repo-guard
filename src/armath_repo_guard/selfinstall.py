@@ -77,9 +77,17 @@ def _atomic_write_bytes(path, data, mode):
     os.replace(tmp, path)
 
 
-def install_single_file(app_name, package, bundle_path, completion_text, root_dir="/", dry_run=False):
-    # type: (str, str, str, str, str, bool) -> Dict[str, object]
-    """Copy the running single-file release to /usr/local/bin/<app> atomically (+ bash completion).
+def install_single_file(
+    app_name,
+    package,
+    bundle_path,
+    completion_text,
+    root_dir="/",
+    dry_run=False,
+    desktop_entry_text=None,
+):
+    # type: (str, str, str, str, str, bool, Optional[str]) -> Dict[str, object]
+    """Copy the running single-file release to /usr/local/bin/<app> atomically (+ bash completion & optional menu .desktop).
 
     Safe to run any number of times: identical bytes -> 'unchanged'; the old v0.1/v0.2 /opt layout is
     migrated (removed only when it is verifiably ours). Windows CRLF damage is repaired on install.
@@ -116,6 +124,8 @@ def install_single_file(app_name, package, bundle_path, completion_text, root_di
     legacy_dir = _legacy_opt_dir(root_dir, app_name, package)
     comp_dir = os.path.join(root_dir, "etc", "bash_completion.d")
     comp_path = os.path.join(comp_dir, app_name)
+    apps_dir = os.path.join(root_dir, "usr", "local", "share", "applications")
+    desktop_path = os.path.join(apps_dir, app_name + ".desktop")
 
     if dry_run:
         if not unchanged:
@@ -124,6 +134,8 @@ def install_single_file(app_name, package, bundle_path, completion_text, root_di
             notes.append("[DRY-RUN] Would remove legacy {} (old install.sh layout).".format(legacy_dir))
         if os.path.isdir(comp_dir):
             notes.append("[DRY-RUN] Would write bash completion {}.".format(comp_path))
+        if desktop_entry_text:
+            notes.append("[DRY-RUN] Would write Applications Menu entry {}.".format(desktop_path))
     else:
         if not unchanged:
             if os.path.islink(target):
@@ -135,6 +147,22 @@ def install_single_file(app_name, package, bundle_path, completion_text, root_di
         if os.path.isdir(comp_dir):
             _atomic_write_bytes(comp_path, completion_text.encode("utf-8"), 0o644)
             notes.append("Bash tab completion: {}".format(comp_path))
+        if desktop_entry_text:
+            _atomic_write_bytes(desktop_path, desktop_entry_text.encode("utf-8"), 0o644)
+            notes.append("Applications Menu launcher: {}".format(desktop_path))
+            if os.name == "posix" and os.path.realpath(root_dir) == os.path.realpath("/") and shutil.which("update-desktop-database"):
+                import subprocess
+
+                try:
+                    subprocess.run(
+                        ["update-desktop-database", apps_dir],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        universal_newlines=True,
+                        timeout=10,
+                    )
+                except OSError:
+                    pass
 
     return {
         "ok": True,

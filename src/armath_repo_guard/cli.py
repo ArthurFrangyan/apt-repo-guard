@@ -1,6 +1,7 @@
 """Best-practice POSIX/TUI CLI for armath-repo-guard (Python 3.6+ stdlib, zero PYTHONPATH)."""
 
 import argparse
+import difflib
 import json
 import os
 import shutil
@@ -17,6 +18,7 @@ from .autoupdate import (
 )
 from .backup import BASELINE_ID, BackupManager
 from .distro import SystemProfile, detect_system_profile
+from .i18n import render_menu_desktop_entry
 from .locks import inspect_apt_locks, wait_for_apt_locks
 from .probe import ProbeResult, probe_apt_repo
 from .selfinstall import inspect_installed, install_single_file, version_tuple
@@ -415,6 +417,7 @@ def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_r
 
     for rel in (
         os.path.join("usr", "local", "bin", "armath-repo-guard"),
+        os.path.join("usr", "local", "share", "applications", "armath-repo-guard.desktop"),
         os.path.join("etc", "bash_completion.d", "armath-repo-guard"),
         os.path.join("opt", "armath-repo-guard"),
     ):
@@ -441,6 +444,20 @@ def execute_uninstall(root_dir="/", backup_root=None, purge_backups=False, dry_r
             notes.append("Purged backup archive directory (--purge-backups requested).")
     elif os.path.isdir(bm.backup_root):
         notes.append("Kept archived backups safely at {} (pass --purge-backups to delete them too).".format(bm.backup_root))
+
+    if not dry_run and _is_live_linux_root(root_dir) and shutil.which("update-desktop-database"):
+        apps_dir = os.path.join(root_dir, "usr", "local", "share", "applications")
+        if os.path.isdir(apps_dir):
+            try:
+                subprocess.run(
+                    ["update-desktop-database", apps_dir],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
+                    timeout=10,
+                )
+            except OSError:
+                pass
 
     return {"ok": True, "dry_run": dry_run, "removed": removed, "notes": notes}
 
@@ -738,8 +755,15 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         con.error_box(perm_err[0], "Installing writes /usr/local/bin/armath-repo-guard and /etc/bash_completion.d/.", perm_err[2])
         return EXIT_PERMISSION
 
+    menu_desktop = render_menu_desktop_entry(__version__)
     preview = install_single_file(
-        "armath-repo-guard", "armath_repo_guard", str(bundle), bash_completion_script(), root_dir=args.root, dry_run=True
+        "armath-repo-guard",
+        "armath_repo_guard",
+        str(bundle),
+        bash_completion_script(),
+        root_dir=args.root,
+        dry_run=True,
+        desktop_entry_text=menu_desktop,
     )
     if not preview.get("ok"):
         con.error_box(str(preview.get("error")), fix="Copy the original armath-repo-guard-v*.sh release file again.")
@@ -790,7 +814,13 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         return EXIT_OK
 
     res = install_single_file(
-        "armath-repo-guard", "armath_repo_guard", str(bundle), bash_completion_script(), root_dir=args.root, dry_run=False
+        "armath-repo-guard",
+        "armath_repo_guard",
+        str(bundle),
+        bash_completion_script(),
+        root_dir=args.root,
+        dry_run=False,
+        desktop_entry_text=menu_desktop,
     )
     con.write_out("")
     if res["action"] == "unchanged":
@@ -1017,31 +1047,82 @@ def _run_interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_pat
             return EXIT_OK
 
 
+KNOWN_COMMANDS = (
+    "diagnose",
+    "fix-repos",
+    "apply",
+    "autoupdate",
+    "protect",
+    "restore",
+    "install-cli",
+    "uninstall",
+    "gui",
+    "help",
+    "completion",
+)
+
+
+def _check_unknown_command(argv, stderr_stream):
+    # type: (List[str], object) -> Optional[int]
+    """Git-style concise typo suggestion when the first positional command is unrecognized."""
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("--color", "--root", "--backup-dir"):
+            i += 2
+            continue
+        if tok.startswith("-"):
+            if tok in ("-h", "--help", "-V", "--version"):
+                return None
+            i += 1
+            continue
+        if tok in KNOWN_COMMANDS:
+            return None
+        matches = difflib.get_close_matches(tok, KNOWN_COMMANDS, n=3, cutoff=0.5)
+        stderr_stream.write(  # type: ignore
+            "armath-repo-guard: '{}' is not a command. See 'armath-repo-guard --help'.\n".format(tok)
+        )
+        if matches:
+            stderr_stream.write("\nDid you mean:\n")  # type: ignore
+            for m in matches:
+                stderr_stream.write("  {}\n".format(m))  # type: ignore
+        return EXIT_USAGE
+    return None
+
+
 def build_parser():
     # type: () -> argparse.ArgumentParser
-    shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--color", choices=["auto", "always", "never"], default="auto", help="ANSI color output (respects NO_COLOR).")
-    shared.add_argument("--no-color", action="store_true", help="Disable ANSI colors (same as --color never / NO_COLOR=1).")
-    shared.add_argument("-q", "--quiet", action="store_true", help="Suppress non-essential output.")
-    shared.add_argument("-v", "--verbose", action="store_true", help="Show detailed step/probe logs.")
-    shared.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation prompts (for scripts/automation).")
+    def _make_shared(suppress_defaults):
+        # type: (bool) -> argparse.ArgumentParser
+        p = argparse.ArgumentParser(add_help=False)
+        d_col = argparse.SUPPRESS if suppress_defaults else "auto"
+        d_bool = argparse.SUPPRESS if suppress_defaults else False
+        p.add_argument("--color", choices=["auto", "always", "never"], default=d_col, help="ANSI color output (respects NO_COLOR).")
+        p.add_argument("--no-color", action="store_true", default=d_bool, help="Disable ANSI colors (same as --color never / NO_COLOR=1).")
+        p.add_argument("-q", "--quiet", action="store_true", default=d_bool, help="Suppress non-essential output.")
+        p.add_argument("-v", "--verbose", action="store_true", default=d_bool, help="Show detailed step/probe logs.")
+        p.add_argument("-y", "--yes", action="store_true", default=d_bool, help="Skip interactive confirmation prompts (for scripts/automation).")
+        return p
+
+    shared_root = _make_shared(suppress_defaults=False)
+    shared_sub = _make_shared(suppress_defaults=True)
 
     epilog = (
         "Examples:\n"
-        "  sudo armath-repo-guard                          Open interactive terminal menu\n"
-        "  sudo armath-repo-guard diagnose --check-apt-output\n"
-        "  sudo armath-repo-guard apply                    Preview diff, confirm [Y/n], apply & verify\n"
-        "  sudo armath-repo-guard apply -y                 Non-interactive apply (auto-rolls back on error)\n"
-        "  sudo armath-repo-guard diagnose --json          Machine-readable JSON output\n"
+        "  armath-repo-guard                               Interactive menu (auto-sudo when needed)\n"
+        "  armath-repo-guard diagnose --check-apt-output   Read-only check\n"
+        "  armath-repo-guard diagnose --json               Machine-readable JSON output\n"
+        "  sudo armath-repo-guard apply -n                 Dry-run preview (no changes)\n"
+        "  sudo armath-repo-guard apply -y                 Non-interactive apply (for scripts)\n"
         "  sudo armath-repo-guard restore                  Restore original pre-install baseline\n"
-        "  sudo bash armath-repo-guard-v*.sh install-cli   Install the single-file release as a command\n\n"
+        "  armath-repo-guard help apply                    Show help for a specific command\n"
+        "  armath-repo-guard gui [--lang en|ru|hy]         Open desktop GUI (default: English)\n\n"
         "Exit Codes:\n"
-        "  0 = Success   1 = Verification/Runtime Error   2 = Bad Arguments\n"
-        "  3 = Needs sudo   4 = Lock/Network Blocked   130 = Cancelled (Ctrl+C)\n"
+        "  0 = OK   1 = Error   2 = Usage   3 = Needs sudo   4 = Offline/Lock   130 = Ctrl+C\n"
     )
     parser = argparse.ArgumentParser(
         prog="armath-repo-guard",
-        parents=[shared],
+        parents=[shared_root],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Safe, live-probed EOL Linux APT mirror repair & Ubuntu shutdown-update guard.",
         epilog=epilog,
@@ -1052,59 +1133,66 @@ def build_parser():
     sub = parser.add_subparsers(dest="command")
 
     def _add_root(p):
-        p.add_argument("--root", default="/", help="System root directory (default: /).")
-        p.add_argument("--backup-dir", default=None, help="Custom backup folder path.")
+        p.add_argument("--root", default=argparse.SUPPRESS, help="System root directory (default: /).")
+        p.add_argument("--backup-dir", default=argparse.SUPPRESS, help="Custom backup folder path.")
 
-    p_diag = sub.add_parser("diagnose", parents=[shared], help="Read-only inspection of OS, mirrors, locks, and shutdown updates.")
+    p_diag = sub.add_parser("diagnose", parents=[shared_sub], help="Read-only inspection of OS, mirrors, locks, and shutdown updates.")
     _add_root(p_diag)
     p_diag.add_argument("--disable-dead-ppas", action="store_true", help="Preview disabling HTTP 404 third-party PPAs.")
     p_diag.add_argument("--check-apt-output", action="store_true", help="Also run & classify live `apt-get update` output.")
     p_diag.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
     p_diag.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_fix = sub.add_parser("fix-repos", parents=[shared], help="Backup & repair only verified broken APT mirrors with auto-rollback.")
+    p_fix = sub.add_parser("fix-repos", parents=[shared_sub], help="Backup & repair only verified broken APT mirrors with auto-rollback.")
     _add_root(p_fix)
-    p_fix.add_argument("--dry-run", action="store_true", help="Show exact diff without writing any file.")
+    p_fix.add_argument("-n", "--dry-run", action="store_true", help="Show exact diff without writing any file.")
     p_fix.add_argument("--disable-dead-ppas", action="store_true", help="Also comment out HTTP 404 third-party PPAs.")
     p_fix.add_argument("--skip-apt-verify", action="store_true", help="Skip post-apply `apt-get update` check.")
     p_fix.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_apply = sub.add_parser("apply", parents=[shared], help="Full safe run: preview diff -> backup -> fix repos -> block Ubuntu shutdown updates -> verify.")
+    p_apply = sub.add_parser("apply", parents=[shared_sub], help="Full safe run: preview diff -> backup -> fix repos -> block Ubuntu shutdown updates -> verify.")
     _add_root(p_apply)
-    p_apply.add_argument("--dry-run", action="store_true", help="Preview full plan without writing any file.")
+    p_apply.add_argument("-n", "--dry-run", action="store_true", help="Preview full plan without writing any file.")
     p_apply.add_argument("--disable-dead-ppas", action="store_true", help="Also comment out HTTP 404 third-party PPAs.")
     p_apply.add_argument("--autoupdate-all-distros", action="store_true", help="Also disable auto-updates on non-Ubuntu systems.")
     p_apply.add_argument("--skip-apt-verify", action="store_true", help="Skip post-apply `apt-get update` check.")
     p_apply.add_argument("--timeout", type=float, default=5.0, help="HTTP probe timeout in seconds (default: 5).")
 
-    p_auto = sub.add_parser("autoupdate", parents=[shared], help="Turn Ubuntu background & shutdown updates off, on, or check status.")
+    p_auto = sub.add_parser("autoupdate", parents=[shared_sub], help="Turn Ubuntu background & shutdown updates off, on, or check status.")
     p_auto.add_argument("mode", choices=["off", "on", "status"])
     _add_root(p_auto)
     p_auto.add_argument("--force", action="store_true", help="Allow applying on non-Ubuntu distros.")
-    p_auto.add_argument("--dry-run", action="store_true", help="Preview without modifying files or timers.")
+    p_auto.add_argument("-n", "--dry-run", action="store_true", help="Preview without modifying files or timers.")
     p_auto.add_argument("--json", action="store_true", help="Emit JSON on stdout (for `status`).")
 
-    p_prot = sub.add_parser("protect", parents=[shared], help="Inspect browser versions or optionally freeze/unfreeze packages.")
+    p_prot = sub.add_parser("protect", parents=[shared_sub], help="Inspect browser versions or optionally freeze/unfreeze packages.")
     _add_root(p_prot)
     p_prot.add_argument("--hold", nargs="+", default=[], help="Optional package name(s) to freeze via apt-mark hold.")
     p_prot.add_argument("--unhold", nargs="+", default=[], help="Package name(s) to unfreeze via apt-mark unhold.")
 
-    p_rest = sub.add_parser("restore", parents=[shared], help="Restore original pre-install baseline (or a named step backup).")
+    p_rest = sub.add_parser("restore", parents=[shared_sub], help="Restore original pre-install baseline (or a named step backup).")
     p_rest.add_argument("backup_id", nargs="?", default=None, help="Backup ID (omit to restore original baseline).")
     p_rest.add_argument("--list", action="store_true", help="List available backups.")
     p_rest.add_argument("--json", action="store_true", help="Emit JSON on stdout (for `--list`).")
     _add_root(p_rest)
 
-    p_inst = sub.add_parser("install-cli", parents=[shared], help="Install this single-file release as the `armath-repo-guard` system command.")
-    p_inst.add_argument("--dry-run", action="store_true", help="Show what would be installed without writing anything.")
-    p_inst.add_argument("--root", default="/", help=argparse.SUPPRESS)
+    p_inst = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `armath-repo-guard` system command.")
+    p_inst.add_argument("-n", "--dry-run", action="store_true", help="Show what would be installed without writing anything.")
+    p_inst.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
-    p_un = sub.add_parser("uninstall", parents=[shared], help="Restore active baseline and remove the installed command and completion files.")
+    p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Restore active baseline and remove the installed command, menu icon, and completion.")
     p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived /var/backups/armath-repo-guard folder.")
-    p_un.add_argument("--dry-run", action="store_true", help="Preview uninstall without removing anything.")
+    p_un.add_argument("-n", "--dry-run", action="store_true", help="Preview uninstall without removing anything.")
     _add_root(p_un)
 
-    p_comp = sub.add_parser("completion", parents=[shared], help="Print shell tab-completion script (e.g. `completion bash`).")
+    p_gui = sub.add_parser("gui", parents=[shared_sub], help="Open the trilingual desktop GUI (default: English; switchable to RU / HY).")
+    p_gui.add_argument("--lang", choices=["en", "ru", "hy"], default=None, help="Initial UI language (default: en).")
+    _add_root(p_gui)
+
+    p_help = sub.add_parser("help", parents=[shared_sub], help="Show help for armath-repo-guard or a specific command.")
+    p_help.add_argument("topic", nargs="?", default=None, help="Command name (e.g. diagnose, apply, restore).")
+
+    p_comp = sub.add_parser("completion", parents=[shared_sub], help="Print shell tab-completion script (e.g. `completion bash`).")
     p_comp.add_argument("shell", choices=["bash"])
 
     return parser
@@ -1112,10 +1200,32 @@ def build_parser():
 
 def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
     # type: (Optional[List[str]], Optional[object], Optional[object], Optional[object], Optional[Callable[[str], str]]) -> int
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    err_stream = stderr if stderr is not None else sys.stderr
+    out_stream = stdout if stdout is not None else sys.stdout
+
+    typo_rc = _check_unknown_command(raw_argv, err_stream)
+    if typo_rc is not None:
+        return typo_rc
+
     parser = build_parser()
     try:
-        args = parser.parse_args(argv)
-        con = _make_console(args, stdout=stdout, stderr=stderr, stdin=stdin)
+        args = parser.parse_args(raw_argv)
+        con = _make_console(args, stdout=out_stream, stderr=err_stream, stdin=stdin)
+        if args.command == "help":
+            if args.topic:
+                if args.topic not in KNOWN_COMMANDS:
+                    return _check_unknown_command([args.topic], err_stream) or EXIT_USAGE
+                sub_actions = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+                if sub_actions and args.topic in sub_actions[0].choices:
+                    sub_actions[0].choices[args.topic].print_help(con.stdout)  # type: ignore
+                    return EXIT_OK
+            parser.print_help(con.stdout)  # type: ignore
+            return EXIT_OK
+        if args.command == "gui":
+            from .gui import launch_gui
+
+            return launch_gui(lang=args.lang, root_dir=args.root)
         if args.command == "diagnose":
             return _cmd_diagnose(args, con)
         if args.command == "fix-repos":
@@ -1140,7 +1250,6 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
         parser.print_help(con.stdout)  # type: ignore
         return EXIT_OK
     except KeyboardInterrupt:
-        err_stream = stderr if stderr is not None else sys.stderr
         err_stream.write("\nCancelled by user (Ctrl+C). No partial writes left behind.\n")  # type: ignore
         return EXIT_INTERRUPTED
     except BrokenPipeError:

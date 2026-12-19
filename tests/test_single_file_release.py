@@ -18,9 +18,11 @@ build_script = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_script)  # type: ignore
 
 from armath_repo_guard.cli import main  # noqa: E402
+from armath_repo_guard.i18n import DEFAULT_LANG, STRINGS, SUPPORTED_LANGS, load_saved_lang, save_lang  # noqa: E402
 from armath_repo_guard.tui import EXIT_USAGE  # noqa: E402
 
 APP = "armath-repo-guard"
+DESKTOP_PREFIX = "Armath-Repo-Guard"
 with open(os.path.join(REPO_ROOT, "VERSION"), "r", encoding="utf-8") as _fh:
     VERSION = _fh.read().strip()
 
@@ -49,7 +51,10 @@ class TestSingleFileRelease(unittest.TestCase):
 
     def test_build_is_one_ascii_lf_file_and_reproducible(self):
         out_dir = os.path.dirname(self.bundle)
-        self.assertEqual(os.listdir(out_dir), ["{}-v{}.sh".format(APP, VERSION)])
+        expected_files = sorted(
+            ["{}-v{}.sh".format(APP, VERSION), "{}-v{}.desktop".format(DESKTOP_PREFIX, VERSION)]
+        )
+        self.assertEqual(sorted(os.listdir(out_dir)), expected_files)
         self.assertEqual(os.path.basename(out_dir), "v" + VERSION)
         with open(self.bundle, "rb") as fh:
             raw = fh.read()
@@ -57,6 +62,21 @@ class TestSingleFileRelease(unittest.TestCase):
         self.assertNotIn(b"\r", raw)
         self.assertTrue(raw.startswith(b"#!/usr/bin/env python3\n''''command -v python3"))
         self.assertIn("ARMATH-SINGLE-FILE-BUNDLE app={} version={} build={}+test".format(APP, VERSION, VERSION).encode("ascii"), raw[:4096])
+
+        # Verify single-file .desktop GUI bundle (INI-valid byte 0, EN/RU/HY, self-test passes)
+        desk_path = os.path.join(out_dir, "{}-v{}.desktop".format(DESKTOP_PREFIX, VERSION))
+        with open(desk_path, "rb") as fh:
+            desk_raw = fh.read()
+        self.assertNotIn(b"\r", desk_raw)
+        self.assertTrue(desk_raw.startswith(b"[Desktop Entry]\n"))
+        desk_txt = desk_raw.decode("utf-8")
+        for marker in ("Name=", "Name[ru]=", "Name[hy]=", "Comment=", "Comment[ru]=", "Comment[hy]=", "#__PAYLOAD_BEGIN__", "#__PAYLOAD_END__"):
+            self.assertIn(marker, desk_txt)
+        code = build_script._extract_desktop_exec_code(desk_path)
+        rc_d, out_d, err_d = _run(["-c", code, desk_path, "--self-test"])
+        self.assertEqual(rc_d, 0, err_d)
+        self.assertIn("langs=en,ru,hy", out_d)
+
         with tempfile.TemporaryDirectory() as tmp2:
             again = build_script.build(out_base=tmp2, build_id=VERSION + "+test", verify=False, quiet=True)
             with open(again, "rb") as fh:
@@ -117,6 +137,12 @@ class TestSingleFileRelease(unittest.TestCase):
                 self.assertEqual(fh.read(), src.read())
             comp = os.path.join(root, "etc", "bash_completion.d", APP)
             self.assertTrue(os.path.isfile(comp))
+            menu_desk = os.path.join(root, "usr", "local", "share", "applications", APP + ".desktop")
+            self.assertTrue(os.path.isfile(menu_desk))
+            with open(menu_desk, "r", encoding="utf-8") as fh:
+                md_txt = fh.read()
+            self.assertIn("Name[ru]=", md_txt)
+            self.assertIn("Name[hy]=", md_txt)
 
             rc2, out2, _ = _run([self.bundle, "--no-color", "install-cli", "--root", root])
             self.assertEqual(rc2, 0)
@@ -129,6 +155,7 @@ class TestSingleFileRelease(unittest.TestCase):
             self.assertEqual(rc_u, 0, err_u)
             self.assertFalse(os.path.exists(target))
             self.assertFalse(os.path.exists(comp))
+            self.assertFalse(os.path.exists(menu_desk))
 
     def test_downgrade_needs_explicit_yes(self):
         with tempfile.TemporaryDirectory() as root:
@@ -152,6 +179,42 @@ class TestSingleFileRelease(unittest.TestCase):
             rc = main(["--no-color", "install-cli", "--root", root], stdout=io.StringIO(), stderr=err)
         self.assertEqual(rc, EXIT_USAGE)
         self.assertIn("sudo ./install.sh", err.getvalue())
+
+    def test_git_style_help_typos_short_flags_and_trilingual_i18n_parity(self):
+        # git-style `help apply` prints subcommand help
+        out_h = io.StringIO()
+        rc_h = main(["help", "apply"], stdout=out_h, stderr=io.StringIO())
+        self.assertEqual(rc_h, 0)
+        self.assertIn("--dry-run", out_h.getvalue())
+        self.assertIn("-n", out_h.getvalue())
+
+        # Typo suggestion (`aply` -> `Did you mean: apply`, exit 2)
+        err_t = io.StringIO()
+        rc_t = main(["aply"], stdout=io.StringIO(), stderr=err_t)
+        self.assertEqual(rc_t, EXIT_USAGE)
+        self.assertIn("Did you mean", err_t.getvalue())
+        self.assertIn("apply", err_t.getvalue())
+
+        # Flags before subcommand survive argparse (`-y` before `uninstall -n`)
+        with tempfile.TemporaryDirectory() as root:
+            out_f = io.StringIO()
+            rc_f = main(["-y", "--no-color", "uninstall", "-n", "--root", root], stdout=out_f, stderr=io.StringIO())
+            self.assertEqual(rc_f, 0)
+
+        # Trilingual i18n parity: English default, Russian & Armenian have 100% key coverage
+        self.assertEqual(DEFAULT_LANG, "en")
+        self.assertEqual(SUPPORTED_LANGS, ("en", "ru", "hy"))
+        en_keys = set(STRINGS["en"].keys())
+        for code in ("ru", "hy"):
+            self.assertEqual(set(STRINGS[code].keys()), en_keys)
+            for k, val in STRINGS[code].items():
+                self.assertTrue(val.strip(), "Empty translation for {}:{}".format(code, k))
+        with tempfile.TemporaryDirectory() as fake_home:
+            self.assertEqual(load_saved_lang(home_dir=fake_home), "en")
+            save_lang("hy", home_dir=fake_home)
+            self.assertEqual(load_saved_lang(home_dir=fake_home), "hy")
+            save_lang("ru", home_dir=fake_home)
+            self.assertEqual(load_saved_lang(home_dir=fake_home), "ru")
 
 
 if __name__ == "__main__":

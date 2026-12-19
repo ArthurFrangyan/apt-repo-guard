@@ -19,5 +19,5 @@ VERSION="$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-python3 -B "$SCRIPT_DIR/scripts/build.py" --out-dir "$WORK_DIR" --quiet
+python3 -B "$SCRIPT_DIR/scripts/build.py" --out-dir "$WORK_DIR" --cli-only --quiet
 python3 -B "$WORK_DIR/v$VERSION/armath-repo-guard-v$VERSION.sh" install-cli --yes "$@"

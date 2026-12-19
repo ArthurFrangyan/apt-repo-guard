@@ -4,6 +4,17 @@ All notable changes to **Armath Repo Guard (`armath-repo-guard`)** are documente
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-19
+
+### Added
+- **Trilingual Double-Click `.desktop` GUI App (`i18n.py`, `gui.py`, `scripts/build.py`):**
+  - `scripts/build.py` now outputs both `dist/v0.4.0/armath-repo-guard-v0.4.0.sh` (CLI) and `dist/v0.4.0/Armath-Repo-Guard-v0.4.0.desktop` (single-file double-click GUI app, Raspbian 10 `pcmanfm` BFS-compatible, SHA-256 verified in-memory loader).
+  - Full **English (default), Russian (`RU`), and Armenian (`HY`)** support in both FreeDesktop `.desktop` metadata (`Name[ru]`, `Name[hy]`, `Comment[ru]`, `Comment[hy]`) and a 1-click live `EN | RU | HY` switcher in the GUI header (remembers selection in `~/.config/armath-repo-guard/ui-lang`, defaults to `en`).
+  - Native GTK3 GUI with automatic Tkinter fallback, passwordless `sudo -n` checked before `pkexec`, background worker execution, and collapsible Technical Details log.
+  - `install-cli` now also installs the trilingual Applications Menu entry `/usr/local/share/applications/armath-repo-guard.desktop` (cleanly removed by `uninstall` + `update-desktop-database`).
+- **`git`-Standard, Automation-First English CLI (`cli.py`, `tui.py`):**
+  - Added `help [command]`, `gui [--lang en|ru|hy]`, standard `-n` short alias for `--dry-run`, global flags working before OR after subcommands (`shared_root` / `shared_sub`), and concise `git`-style `Did you mean:` suggestions on command typos (exit `2`).
+
 ## [0.3.1] - 2026-12-19
 
 ### Improved (Adopted Best Practices From `https-time-sync`)
