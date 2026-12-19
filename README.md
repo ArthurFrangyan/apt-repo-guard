@@ -85,3 +85,9 @@ sudo ./uninstall.sh               # Restores baseline & removes installed comman
 
 - **Global flags:** `--color`, `--no-color` (also respects `NO_COLOR` & `TERM=dumb`), `-q`/`--quiet`, `-v`/`--verbose`, `-y`/`--yes`, `--json` (on read-only commands), `-V`/`--version`, `-h`/`--help`.
 - **Exit codes:** `0` OK, `1` Runtime / APT error, `2` Usage error, `3` Permission denied (needs `sudo`), `4` Offline / network check failed, `130` Interrupted (`Ctrl+C`).
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
