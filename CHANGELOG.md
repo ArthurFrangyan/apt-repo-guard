@@ -4,6 +4,16 @@ All notable changes to **APT Repo Guard (`apt-repo-guard`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-19
+
+### Added
+- **Native `.deb` Installer Package (`scripts/build.py`, `selfinstall.py`):**
+  - `python3 scripts/build.py` now also builds a deterministic, `Architecture: all` Debian/Ubuntu/Raspberry Pi OS package (`dist/v0.6.0/apt-repo-guard_0.6.0_all.deb`) using pure Python stdlib (no `dpkg-deb` needed at build time). Double-clicking it in `Downloads` installs `/usr/bin/apt-repo-guard`, `/usr/share/applications/apt-repo-guard.desktop` (trusted automatically in Applications Menu — zero Ubuntu "Untrusted application" popup!), and Bash completion.
+  - Built `.desktop` bundles now have `0755` permissions.
+- **Guided Progressive-Disclosure UX (`gui.py`, `i18n.py`, `cli.py`):**
+  - Added a clear **"What To Do"** guide card at the top of the GUI (`EN` / `RU` / `HY`), ONE clear primary action button with a plain safety hint underneath, and collapsed advanced actions (`Check only`, `Install to menu`, `Restore`, `Uninstall`) inside **More options** — eliminating initial button clutter.
+  - Added a plain 1-line guide banner to the interactive terminal menu.
+
 ## [0.5.0] - 2026-12-19
 
 ### Changed

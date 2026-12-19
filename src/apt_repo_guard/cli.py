@@ -842,6 +842,12 @@ def _installed_cli_status(root_dir):
     info = inspect_installed("apt-repo-guard", "apt_repo_guard", root_dir=root_dir)
     layout = str(info.get("layout", "none"))
     old_ver = str(info.get("version", ""))
+    if layout == "deb":
+        return (
+            "Installed via .deb package (v{})".format(old_ver or __version__),
+            "Install standalone copy to /usr/local/bin (optional)",
+            False,
+        )
     if layout == "none":
         return (
             "Not installed",
@@ -954,6 +960,9 @@ def _run_interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_pat
                 cli_status,
                 "SEALED" if bm.has_sealed_baseline() else "none yet",
             ),
+        )
+        con.write_out(
+            "  Guide: Start with [1] Diagnose (safe, read-only) or [2] Apply Safe Repairs (backs up originals first)."
         )
 
         options = [

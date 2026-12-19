@@ -45,6 +45,7 @@ def _legacy_opt_dir(root_dir, app_name, package):
 def inspect_installed(app_name, package, root_dir="/"):
     # type: (str, str, str) -> Dict[str, object]
     target = os.path.join(root_dir, "usr", "local", "bin", app_name)
+    deb_target = os.path.join(root_dir, "usr", "bin", app_name)
     info = {"target": target, "exists": False, "layout": "none", "version": ""}  # type: Dict[str, object]
     legacy = _legacy_opt_dir(root_dir, app_name, package)
     if os.path.islink(target) or os.path.isfile(target):
@@ -55,6 +56,13 @@ def inspect_installed(app_name, package, root_dir="/"):
             info["version"] = header["version"]
         else:
             info["layout"] = "legacy" if legacy else "foreign"
+    elif os.path.isfile(deb_target):
+        header = read_bundle_header(deb_target)
+        if header and header.get("app") == app_name:
+            info["target"] = deb_target
+            info["exists"] = True
+            info["layout"] = "deb"
+            info["version"] = header["version"]
     elif legacy:
         info["layout"] = "legacy"
     if info["layout"] == "legacy" and legacy:

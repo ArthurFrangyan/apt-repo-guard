@@ -2,9 +2,10 @@
 
 Standalone Linux utility for **Ubuntu** (`18.04 bionic` and newer/older releases) and **Raspberry Pi / Raspbian / Debian** (`10 buster` and newer/older releases).
 
-- **Dual Single-File Releases (`v0.5.0`, matching `https-time-sync`):**
-  - **Double-Click GUI App (`APT-Repo-Guard-v0.5.0.desktop`):** For everyday users (no terminal or English needed!). Includes localized `.desktop` metadata (`EN` / `RU` / `HY`) and a **1-click `EN | RU | HY` switcher** right in the header (defaults to English), GTK3 + Tkinter fallback, passwordless `sudo -n` before `pkexec`, and progressive-disclosure log drawer.
-  - **Automation-First CLI (`apt-repo-guard-v0.5.0.sh`):** Strictly English, `git`-standard (`--help`, `help <cmd>`, `-n`/`-y`/`-q`/`-v`/`-V`, flags before or after subcommands, concise `Did you mean` typo hints), 100% runnable by other scripts without hanging, runs via `bash`/`sh`/`python3`/`./` from USB/FAT32 without `chmod +x`, SHA-256 verified in-memory loader (zero temp files).
+- **Triple Single-File Releases (`v0.6.0`):**
+  - **Native `.deb` Installer (`apt-repo-guard_0.6.0_all.deb` — Recommended for Ubuntu & Raspberry Pi Desktop):** Double-click straight in `Downloads` or USB → click **Install** → **100% trusted icon in the Applications Menu** (zero "Untrusted application" popup, zero `chmod +x`, zero terminal; works offline with `python3` only!).
+  - **Portable Double-Click GUI (`APT-Repo-Guard-v0.6.0.desktop`):** Portable USB run-without-install for Raspberry Pi OS (`pcmanfm`); trilingual `EN` (default) / `RU` / `HY` with clear **"What To Do"** guide card + one main button.
+  - **Automation-First CLI (`apt-repo-guard-v0.6.0.sh`):** Strictly English, `git`-standard (`--help`, `help <cmd>`, `-n`/`-y`/`-q`/`-v`/`-V`, flags before or after subcommands, concise `Did you mean` typo hints), runs via `bash`/`sh`/`python3`/`./` from USB/FAT32 without `chmod +x`, and opens the GUI anytime with `bash apt-repo-guard-v0.6.0.sh gui`.
 - **Zero dependencies & zero `PYTHONPATH`:** Uses only Python 3.6+ standard library (`Ubuntu 18.04` ships Python `3.6.9`; `Raspbian 10` ships Python `3.7.3`) — works even when `apt` is currently broken!
 - **Best-practice Terminal UX:** Run `bash apt-repo-guard-v0.5.0.sh` (even **without `sudo`**!) for a looping interactive menu that shows live installed status, picks the smart default action, and auto-elevates with `sudo` only for privileged commands — or script any subcommand cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color` / `NO_COLOR`, automatic ASCII fallback, live HTTP probe progress, Before→After diff preview, Problem/Why/Fix error boxes, semantic exit codes (`0/1/2/3/4/130`), and `bash` tab completion.
 - **Never guesses:** Probes every repository URL live over HTTP/HTTPS before touching a single line, and refuses to modify anything if the computer is offline.
@@ -15,30 +16,34 @@ Standalone Linux utility for **Ubuntu** (`18.04 bionic` and newer/older releases
 
 ## Quick Start (Single-File Releases — Recommended)
 
-Build both release files into `dist/v0.5.0/`:
+Build all 3 release files into `dist/v0.6.0/`:
 ```bash
 python3 scripts/build.py
 ```
 
-| Edition | Best For | Single Release File |
+| Edition | Best For | Release File |
 |---|---|---|
-| **GUI App (EN / RU / HY)** | Regular users on Ubuntu / Raspberry Pi Desktop (double-click, no terminal) | `dist/v0.5.0/APT-Repo-Guard-v0.5.0.desktop` |
-| **CLI Script (English)** | Automation, other scripts, SSH, headless Pis | `dist/v0.5.0/apt-repo-guard-v0.5.0.sh` |
+| **`.deb` Package (Recommended)** | **Ubuntu Desktop & Raspberry Pi Desktop** (double-click in `Downloads`, zero trust prompt!) | `dist/v0.6.0/apt-repo-guard_0.6.0_all.deb` |
+| **Portable `.desktop` (EN / RU / HY)** | Raspberry Pi OS USB drive (`pcmanfm`, no install) | `dist/v0.6.0/APT-Repo-Guard-v0.6.0.desktop` |
+| **CLI Script (English)** | Automation, other scripts, SSH, headless Pis (or `bash ... gui`) | `dist/v0.6.0/apt-repo-guard-v0.6.0.sh` |
 
-### Option 1: Double-Click Desktop App (English / Русский / Հայերեն)
-1. Copy **`APT-Repo-Guard-v0.5.0.desktop`** to Desktop, Downloads, or a USB drive.
-2. **Double-click** it *(choose **Execute** if asked)*.
-3. Default language is **English** — click **`EN`**, **`RU`**, or **`HY`** in the top-right corner anytime to switch instantly!
-4. Click **Fix Repositories & Stop Stuck Updates** (or **Install App & Command** to add it to your Applications Menu).
+### Option 1: Double-Click `.deb` Installer (Zero Trust Errors on Ubuntu & Pi OS)
+1. Double-click **`apt-repo-guard_0.6.0_all.deb`** right in `Downloads` or on a USB drive *(or run `sudo dpkg -i apt-repo-guard_0.6.0_all.deb`)*.
+2. Click **Install** and enter your password once.
+3. Open **APT Repo Guard** from your **Applications Menu** (trusted automatically!), switch `EN` / `RU` / `HY` in the top-right corner anytime, read the short **"What To Do"** card, and click the big blue button!
 
-### Option 2: `git`-Style Scriptable CLI (English, Automation-Ready)
+### Option 2: Portable GUI Without Installing
+- **On Raspberry Pi OS:** Double-click **`APT-Repo-Guard-v0.6.0.desktop`** *(choose Execute)*.
+- **On Ubuntu (without moving/trusting `.desktop`):** Run `bash apt-repo-guard-v0.6.0.sh gui` from any folder.
+
+### Option 3: `git`-Style Scriptable CLI (English, Automation-Ready)
 ```bash
-bash apt-repo-guard-v0.5.0.sh                                   # Interactive menu (auto-sudo when needed)
-bash apt-repo-guard-v0.5.0.sh help apply                        # Git-style help for any command
-bash apt-repo-guard-v0.5.0.sh diagnose --json                   # Machine-readable JSON for other scripts
-sudo bash apt-repo-guard-v0.5.0.sh apply -n                     # Dry-run preview (no changes)
-sudo bash apt-repo-guard-v0.5.0.sh apply -y                     # Non-interactive script apply
-sudo bash apt-repo-guard-v0.5.0.sh install-cli                  # Install `apt-repo-guard` + menu icon + completion
+bash apt-repo-guard-v0.6.0.sh                                   # Interactive menu (auto-sudo when needed)
+bash apt-repo-guard-v0.6.0.sh help apply                        # Git-style help for any command
+bash apt-repo-guard-v0.6.0.sh diagnose --json                   # Machine-readable JSON for other scripts
+sudo bash apt-repo-guard-v0.6.0.sh apply -n                     # Dry-run preview (no changes)
+sudo bash apt-repo-guard-v0.6.0.sh apply -y                     # Non-interactive script apply
+sudo bash apt-repo-guard-v0.6.0.sh install-cli                  # Install `apt-repo-guard` + menu icon + completion
 ```
 *(Copies that ONE file atomically to `/usr/local/bin/apt-repo-guard`, migrates any older `/opt/apt-repo-guard` install, and installs `/etc/bash_completion.d/apt-repo-guard`. Re-running is idempotent and guards against accidental downgrades!)*
 

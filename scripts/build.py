@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""Build version-separated single-file CLI (.sh) AND trilingual GUI (.desktop) releases into dist/v<VERSION>/.
+"""Build version-separated CLI (.sh), portable GUI (.desktop), AND native Debian/Ubuntu (.deb) releases into dist/v<VERSION>/.
 
-Outputs (matching https-time-sync's dual single-file release pattern):
+Outputs:
 
-    dist/v<VERSION>/apt-repo-guard-v<VERSION>.sh      (English git-style CLI for scripts & SSH)
-    dist/v<VERSION>/APT-Repo-Guard-v<VERSION>.desktop (Double-click GUI with EN/RU/HY switcher)
+    dist/v<VERSION>/apt-repo-guard_<VERSION>_all.deb   (Double-click native installer for Ubuntu & Pi OS — zero trust prompts!)
+    dist/v<VERSION>/APT-Repo-Guard-v<VERSION>.desktop  (Portable USB double-click GUI with EN/RU/HY switcher)
+    dist/v<VERSION>/apt-repo-guard-v<VERSION>.sh       (English git-style CLI for scripts, SSH & `bash ... gui`)
 
-Both files verify their embedded zlib payload with SHA-256 and load modules straight from memory
+Both standalone files verify their embedded zlib payload with SHA-256 and load modules straight from memory
 (zero temp-dir extraction at startup, zero PYTHONPATH, zero pip, Python 3.6+ stdlib only).
 
 Usage:
-    python3 scripts/build.py [--out-dir DIR] [--build-id ID] [--cli-only] [--no-verify] [--quiet]
+    python3 scripts/build.py [--out-dir DIR] [--build-id ID] [--cli-only] [--no-deb] [--no-verify] [--quiet]
 """
 
 import argparse
 import base64
+import gzip
 import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 import zlib
 
 APP_NAME = "apt-repo-guard"
@@ -438,8 +442,146 @@ def _extract_desktop_exec_code(desktop_path):
     raise RuntimeError("Missing Exec= line in " + desktop_path)
 
 
-def build(out_base=None, build_id=None, verify=True, quiet=False, include_desktop=True):
-    # type: (str, str, bool, bool, bool) -> str
+def _make_repro_targz(entries):
+    # type: (list) -> bytes
+    """Create a deterministic root:root .tar.gz from (arcname, data_bytes_or_None, mode) tuples."""
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.GNU_FORMAT) as tf:
+            seen_dirs = set()
+            for arcname, payload, mode in entries:
+                parts = arcname.strip("./").split("/")
+                for depth in range(len(parts)):
+                    dpath = "./" if depth == 0 else "./" + "/".join(parts[:depth]) + "/"
+                    if dpath not in seen_dirs:
+                        seen_dirs.add(dpath)
+                        dinfo = tarfile.TarInfo(name=dpath)
+                        dinfo.type = tarfile.DIRTYPE
+                        dinfo.mode = 0o755
+                        dinfo.uid = 0
+                        dinfo.gid = 0
+                        dinfo.uname = "root"
+                        dinfo.gname = "root"
+                        dinfo.mtime = 0
+                        tf.addfile(dinfo)
+                if payload is not None:
+                    info = tarfile.TarInfo(name=arcname)
+                    info.size = len(payload)
+                    info.mode = mode
+                    info.uid = 0
+                    info.gid = 0
+                    info.uname = "root"
+                    info.gname = "root"
+                    info.mtime = 0
+                    tf.addfile(info, io.BytesIO(payload))
+    return buf.getvalue()
+
+
+def _ar_member(name, payload):
+    # type: (str, bytes) -> bytes
+    hdr = "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n".format(name, 0, 0, 0, 100644, len(payload)).encode("ascii")
+    pad = b"\n" if (len(payload) % 2 == 1) else b""
+    return hdr + payload + pad
+
+
+def render_deb_bytes(version, cli_text):
+    # type: (str, str) -> bytes
+    """Build a standard Debian/Ubuntu/Raspberry Pi OS `Architecture: all` .deb package in pure Python stdlib."""
+    src_dir = os.path.join(REPO_ROOT, "src")
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    from apt_repo_guard.i18n import render_menu_desktop_entry
+    from apt_repo_guard.tui import bash_completion_script
+
+    cli_bytes = cli_text.encode("ascii")
+    desktop_bytes = render_menu_desktop_entry(version, exec_cmd="/usr/bin/{} gui".format(APP_NAME)).encode("utf-8")
+    comp_bytes = bash_completion_script().encode("utf-8")
+
+    data_entries = [
+        ("./usr/bin/" + APP_NAME, cli_bytes, 0o755),
+        ("./usr/share/applications/{}.desktop".format(APP_NAME), desktop_bytes, 0o644),
+        ("./usr/share/bash-completion/completions/" + APP_NAME, comp_bytes, 0o644),
+    ]
+    data_tgz = _make_repro_targz(data_entries)
+
+    installed_kb = max(1, (len(cli_bytes) + len(desktop_bytes) + len(comp_bytes) + 1023) // 1024)
+    control_txt = (
+        "Package: {pkg}\n"
+        "Version: {ver}\n"
+        "Section: admin\n"
+        "Priority: optional\n"
+        "Architecture: all\n"
+        "Installed-Size: {kb}\n"
+        "Maintainer: Linux Lab Tools <noreply@localhost>\n"
+        "Depends: python3 (>= 3.6)\n"
+        "Description: Safe APT repository repair and Ubuntu shutdown-update guard\n"
+        " Probes APT repositories live over HTTP/HTTPS, repairs broken EOL\n"
+        " Ubuntu, Debian, and Raspbian mirrors with immutable baseline backups,\n"
+        " and disables stuck Ubuntu shutdown auto-updates. Includes a trilingual\n"
+        " (English, Russian, Armenian) desktop GUI and git-style CLI.\n"
+    ).format(pkg=APP_NAME, ver=version, kb=installed_kb).encode("utf-8")
+
+    postinst = (
+        "#!/bin/sh\n"
+        "set -e\n"
+        "if command -v update-desktop-database >/dev/null 2>&1; then\n"
+        "    update-desktop-database -q /usr/share/applications 2>/dev/null || true\n"
+        "fi\n"
+        "exit 0\n"
+    ).encode("ascii")
+
+    postrm = (
+        "#!/bin/sh\n"
+        "set -e\n"
+        "if command -v update-desktop-database >/dev/null 2>&1; then\n"
+        "    update-desktop-database -q /usr/share/applications 2>/dev/null || true\n"
+        "fi\n"
+        "exit 0\n"
+    ).encode("ascii")
+
+    control_tgz = _make_repro_targz(
+        [
+            ("./control", control_txt, 0o644),
+            ("./postinst", postinst, 0o755),
+            ("./postrm", postrm, 0o755),
+        ]
+    )
+
+    return b"!<arch>\n" + _ar_member("debian-binary", b"2.0\n") + _ar_member("control.tar.gz", control_tgz) + _ar_member("data.tar.gz", data_tgz)
+
+
+def verify_deb_archive(deb_path, expected_pkg, expected_ver):
+    # type: (str, str, str) -> None
+    with open(deb_path, "rb") as fh:
+        raw = fh.read()
+    if not raw.startswith(b"!<arch>\n"):
+        raise SystemExit("ERROR: {} is not a valid ar/.deb archive.".format(deb_path))
+    pos = 8
+    members = {}
+    while pos < len(raw):
+        hdr = raw[pos:pos + 60]
+        if len(hdr) < 60 or not hdr.endswith(b"`\n"):
+            raise SystemExit("ERROR: Corrupt ar header in {}.".format(deb_path))
+        name = hdr[:16].decode("ascii").strip().rstrip("/")
+        size = int(hdr[48:58].decode("ascii").strip())
+        pos += 60
+        members[name] = raw[pos:pos + size]
+        pos += size + (size % 2)
+    if members.get("debian-binary") != b"2.0\n" or "control.tar.gz" not in members or "data.tar.gz" not in members:
+        raise SystemExit("ERROR: Missing required .deb members in {}.".format(deb_path))
+    with tarfile.open(fileobj=io.BytesIO(members["control.tar.gz"]), mode="r:gz") as ctf:
+        ctrl = ctf.extractfile("./control").read().decode("utf-8")
+        if "Package: " + expected_pkg not in ctrl or "Version: " + expected_ver not in ctrl:
+            raise SystemExit("ERROR: .deb control metadata mismatch in {}.".format(deb_path))
+    with tarfile.open(fileobj=io.BytesIO(members["data.tar.gz"]), mode="r:gz") as dtf:
+        names = set(dtf.getnames())
+        for req in ("./usr/bin/" + expected_pkg, "./usr/share/applications/{}.desktop".format(expected_pkg)):
+            if req not in names:
+                raise SystemExit("ERROR: Missing {} inside {}.".format(req, deb_path))
+
+
+def build(out_base=None, build_id=None, verify=True, quiet=False, include_desktop=True, include_deb=True):
+    # type: (str, str, bool, bool, bool, bool) -> str
     version = read_version()
     build_id = build_id or detect_build_id(version)
     out_dir = os.path.join(out_base or os.path.join(REPO_ROOT, "dist"), "v" + version)
@@ -471,7 +613,7 @@ def build(out_base=None, build_id=None, verify=True, quiet=False, include_deskto
                 )
             )
 
-    # 2. Single-file double-click trilingual GUI (.desktop)
+    # 2. Single-file portable double-click trilingual GUI (.desktop, 0755)
     desktop_path = None
     if include_desktop:
         desktop_path = os.path.join(out_dir, "{}-v{}.desktop".format(DESKTOP_PREFIX, version))
@@ -479,7 +621,7 @@ def build(out_base=None, build_id=None, verify=True, quiet=False, include_deskto
         tmp_desk = desktop_path + ".partial"
         with open(tmp_desk, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(desktop_text)
-        os.chmod(tmp_desk, 0o644)
+        os.chmod(tmp_desk, 0o755)
         os.replace(tmp_desk, desktop_path)
 
         if verify:
@@ -499,6 +641,19 @@ def build(out_base=None, build_id=None, verify=True, quiet=False, include_deskto
                     )
                 )
 
+    # 3. Native Debian / Ubuntu / Raspberry Pi OS package (.deb) — zero trust prompts!
+    deb_path = None
+    if include_deb:
+        deb_path = os.path.join(out_dir, "{}_{}_all.deb".format(APP_NAME, version))
+        deb_bytes = render_deb_bytes(version, cli_text)
+        tmp_deb = deb_path + ".partial"
+        with open(tmp_deb, "wb") as fh:
+            fh.write(deb_bytes)
+        os.chmod(tmp_deb, 0o644)
+        os.replace(tmp_deb, deb_path)
+        if verify:
+            verify_deb_archive(deb_path, APP_NAME, version)
+
     if not quiet:
         with open(out_path, "rb") as fh:
             cli_sha = hashlib.sha256(fh.read()).hexdigest()
@@ -507,10 +662,15 @@ def build(out_base=None, build_id=None, verify=True, quiet=False, include_deskto
         if desktop_path:
             with open(desktop_path, "rb") as fh:
                 desk_sha = hashlib.sha256(fh.read()).hexdigest()
-            print("Built Desktop : {} ({} bytes, EN/RU/HY)".format(desktop_path, os.path.getsize(desktop_path)))
+            print("Built Desktop : {} ({} bytes, EN/RU/HY, 0755)".format(desktop_path, os.path.getsize(desktop_path)))
             print("  SHA-256     : {}".format(desk_sha))
+        if deb_path:
+            with open(deb_path, "rb") as fh:
+                deb_sha = hashlib.sha256(fh.read()).hexdigest()
+            print("Built .deb    : {} ({} bytes, arch=all, zero trust prompt)".format(deb_path, os.path.getsize(deb_path)))
+            print("  SHA-256     : {}".format(deb_sha))
         if verify:
-            print("Self-tests passed for CLI and .desktop bundles.")
+            print("Self-tests passed for CLI, .desktop, and .deb releases.")
     return out_path
 
 
@@ -518,11 +678,12 @@ def main(argv=None):
     # type: (list) -> int
     parser = argparse.ArgumentParser(
         prog="build.py",
-        description="Build single-file CLI (.sh) and trilingual GUI (.desktop) releases of {} into dist/v<VERSION>/.".format(APP_NAME),
+        description="Build CLI (.sh), portable GUI (.desktop), and Debian/Ubuntu (.deb) releases of {} into dist/v<VERSION>/.".format(APP_NAME),
     )
     parser.add_argument("--out-dir", default=None, help="Base output directory (default: ./dist).")
     parser.add_argument("--build-id", default=None, help="Override build metadata (default: <version>+git.<sha>).")
     parser.add_argument("--cli-only", action="store_true", help="Build only the .sh CLI bundle.")
+    parser.add_argument("--no-deb", action="store_true", help="Skip building the .deb package.")
     parser.add_argument("--no-verify", action="store_true", help="Skip running the built bundle self-tests.")
     parser.add_argument("-q", "--quiet", action="store_true", help="Print only errors.")
     args = parser.parse_args(argv)
@@ -532,6 +693,7 @@ def main(argv=None):
         verify=not args.no_verify,
         quiet=args.quiet,
         include_desktop=not args.cli_only,
+        include_deb=(not args.cli_only) and (not args.no_deb),
     )
     return 0
 

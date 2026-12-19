@@ -52,7 +52,11 @@ class TestSingleFileRelease(unittest.TestCase):
     def test_build_is_one_ascii_lf_file_and_reproducible(self):
         out_dir = os.path.dirname(self.bundle)
         expected_files = sorted(
-            ["{}-v{}.sh".format(APP, VERSION), "{}-v{}.desktop".format(DESKTOP_PREFIX, VERSION)]
+            [
+                "{}-v{}.sh".format(APP, VERSION),
+                "{}-v{}.desktop".format(DESKTOP_PREFIX, VERSION),
+                "{}_{}_all.deb".format(APP, VERSION),
+            ]
         )
         self.assertEqual(sorted(os.listdir(out_dir)), expected_files)
         self.assertEqual(os.path.basename(out_dir), "v" + VERSION)
@@ -77,10 +81,18 @@ class TestSingleFileRelease(unittest.TestCase):
         self.assertEqual(rc_d, 0, err_d)
         self.assertIn("langs=en,ru,hy", out_d)
 
+        # Verify native Debian/Ubuntu .deb package (zero trust prompts on Ubuntu & Pi OS)
+        deb_path = os.path.join(out_dir, "{}_{}_all.deb".format(APP, VERSION))
+        build_script.verify_deb_archive(deb_path, APP, VERSION)
+        with open(deb_path, "rb") as fh:
+            deb_raw = fh.read()
+
         with tempfile.TemporaryDirectory() as tmp2:
             again = build_script.build(out_base=tmp2, build_id=VERSION + "+test", verify=False, quiet=True)
             with open(again, "rb") as fh:
                 self.assertEqual(fh.read(), raw, "Same source + same build id must give byte-identical output")
+            with open(os.path.join(os.path.dirname(again), "{}_{}_all.deb".format(APP, VERSION)), "rb") as fh:
+                self.assertEqual(fh.read(), deb_raw, ".deb build must be byte-identical reproducible")
 
     def test_runs_from_memory_without_writing_bytecode_or_temp_files(self):
         with tempfile.TemporaryDirectory() as cwd:
